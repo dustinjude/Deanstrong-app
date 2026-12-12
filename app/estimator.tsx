@@ -15,6 +15,7 @@ import { CommandHeader } from '../src/components/CommandHeader';
 import { fetchProductsByHandles, ProductSummary } from '../src/lib/shopify';
 import { ESTIMATOR_HULLS, ESTIMATOR_MODS } from '../src/lib/storeCatalog';
 import { computeDealerNet, computeStrongPointsForAmount, formatMoney } from '../src/lib/pricing';
+import { getFulfillmentTag } from '../src/lib/fitment';
 import { useAppState } from '../src/context/AppStateContext';
 
 export default function BuildEstimatorScreen() {
@@ -41,9 +42,14 @@ export default function BuildEstimatorScreen() {
     [hullId]
   );
 
+  // A mod with per-hull parts only fits the hulls it lists, so a Sea-Doo build never
+  // picks up a part made for another engine.
   const compatibleMods = useMemo(
-    () => ESTIMATOR_MODS.filter((m) => m.makes.includes(hull.make)),
-    [hull.make]
+    () =>
+      ESTIMATOR_MODS.filter(
+        (m) => m.makes.includes(hull.make) && (!m.hullHandles || Boolean(m.hullHandles[hull.id]))
+      ),
+    [hull.make, hull.id]
   );
 
   useEffect(() => {
@@ -77,43 +83,81 @@ export default function BuildEstimatorScreen() {
       .filter((m) => selectedMods[m.id])
       .map((m) => {
         const override = m.hullHandles?.[hull.id];
-        const handle = m.id === 'ecu' ? hull.ecuHandle : override?.handle || m.handle || hull.ecuHandle;
+        const handle = m.id === 'ecu' ? hull.ecuHandle : override?.handle || m.handle || '';
         const prod = productMap[handle];
         const msrp = prod?.price ?? (m.id === 'ecu' ? hull.ecuPrice : override?.price ?? m.fallbackPrice);
         const title = prod?.title ?? (m.id === 'ecu' ? hull.ecuTitle : override?.title ?? m.label);
         const tags = prod?.tags?.length ? prod.tags : m.id === 'ecu' && hull.make === 'Yamaha' ? ['ecu'] : [];
         const dealer = computeDealerNet(msrp, tags);
-        const unitPrice = dealerEnabled && dealer.hasDealerDiscount ? dealer.dealerPrice : msrp;
-        return { mod: m, handle, prod, title, msrp, unitPrice, tags };
+        // Dealer net is a preview only: checkout always charges the retail price.
+        const estNet = dealer.hasDealerDiscount ? dealer.dealerPrice : msrp;
+        const needsOptions = (prod?.variants.length ?? 0) > 1;
+        const isBenchEcu = getFulfillmentTag({ title, productType: prod?.productType ?? '', handle }).kind === 'bench';
+        return { mod: m, handle, prod, title, msrp, estNet, tags, needsOptions, isBenchEcu };
       });
-  }, [compatibleMods, selectedMods, hull, productMap, dealerEnabled]);
+  }, [compatibleMods, selectedMods, hull, productMap]);
 
   const mphGain = resolvedSelected.reduce((acc, x) => acc + x.mod.mph, 0);
   const rpmGain = resolvedSelected.reduce((acc, x) => acc + x.mod.rpm, 0);
   const projectedMph = Number((hull.stockMph + mphGain).toFixed(1));
   const projectedRpm = hull.stockRpm + rpmGain;
-  const totalPrice = resolvedSelected.reduce((acc, x) => acc + x.unitPrice, 0);
+  const totalPrice = resolvedSelected.reduce((acc, x) => acc + x.msrp, 0);
+  const estDealerTotal = resolvedSelected.reduce((acc, x) => acc + x.estNet, 0);
   const earnedPoints = dealerEnabled ? 0 : computeStrongPointsForAmount(totalPrice);
+  const benchEcuSelected = resolvedSelected.some((x) => x.isBenchEcu);
 
   const toggleMod = (id: string) => {
     setSelectedMods((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
   const handleAddBuildToCart = async () => {
-    const lines = resolvedSelected
-      .filter((x) => x.prod?.primaryVariantId)
-      .map((x) => ({
-        merchandiseId: x.prod!.primaryVariantId,
-        quantity: 1,
-        attributes: [{ key: 'Build Hull', value: hull.name }],
-      }));
-    if (!lines.length) {
-      showToast('Select at least one live mod first.');
+    const unavailable = resolvedSelected.filter(
+      (x) => !x.prod || !x.prod.availableForSale || !x.prod.primaryVariantId
+    );
+    const needChoice = resolvedSelected.filter((x) => !unavailable.includes(x) && x.needsOptions);
+    const addable = resolvedSelected.filter((x) => !unavailable.includes(x) && !x.needsOptions);
+
+    const notes: string[] = [];
+    if (needChoice.length) {
+      notes.push(
+        `${needChoice.length} need${needChoice.length === 1 ? 's' : ''} an option chosen on the part page`
+      );
+    }
+    if (unavailable.length) {
+      notes.push(
+        `${unavailable.length} ${unavailable.length === 1 ? "isn't" : "aren't"} available to order right now`
+      );
+    }
+
+    if (!addable.length) {
+      showToast(
+        resolvedSelected.length
+          ? `Nothing added: ${notes.join('; ')}. Save the build to your Build List to finish it there.`
+          : 'Select at least one part first.',
+        'info'
+      );
       return;
     }
+
+    const lines = addable.map((x) => ({
+      merchandiseId: x.prod!.primaryVariantId,
+      quantity: 1,
+      attributes: [
+        { key: 'Build Hull', value: hull.name },
+        ...(x.isBenchEcu
+          ? [{ key: 'ECU Service', value: 'Mailing my ECU to the Winter Park bench' }]
+          : []),
+      ],
+    }));
     setBusy(true);
     try {
-      await addLinesToCart(lines, `Build Estimator · ${hull.name}`);
+      const ok = await addLinesToCart(lines, `Build Estimator · ${hull.name}`);
+      if (ok && notes.length) {
+        showToast(
+          `Added ${addable.length} part${addable.length === 1 ? '' : 's'}. ${notes.join('; ')}.`,
+          'info'
+        );
+      }
     } finally {
       setBusy(false);
     }
@@ -125,7 +169,7 @@ export default function BuildEstimatorScreen() {
       if (!buildList.some((b) => b.handle === x.handle)) {
         toggleBuildListItem({
           handle: x.handle,
-          variantId: x.prod?.primaryVariantId || '',
+          variantId: x.needsOptions ? '' : x.prod?.primaryVariantId || '',
           title: x.title,
           vendor: x.prod?.vendor || 'Dean Strong',
           sku: x.prod?.primarySku || '',
@@ -198,7 +242,7 @@ export default function BuildEstimatorScreen() {
               <Text style={styles.telVal}>{hull.stockMph.toFixed(1)} MPH</Text>
             </View>
             <View style={[styles.telCell, { borderRightWidth: 0 }]}>
-              <Text style={styles.telLbl}>PROJECTED GPS</Text>
+              <Text style={styles.telLbl}>EST. TOP SPEED</Text>
               <Text style={[styles.telVal, { color: COLORS.navy }]}>
                 {projectedMph.toFixed(1)} MPH
               </Text>
@@ -210,16 +254,26 @@ export default function BuildEstimatorScreen() {
               </Text>
             </View>
             <View style={[styles.telCell, { borderRightWidth: 0, borderBottomWidth: 0 }]}>
-              <Text style={styles.telLbl}>PEAK RPM</Text>
+              <Text style={styles.telLbl}>EST. PEAK RPM</Text>
               <Text style={styles.telVal}>{projectedRpm.toLocaleString()}</Text>
             </View>
           </View>
           <View style={styles.telFoot}>
             <Text style={styles.telSubtotal}>
               Build Total: {formatMoney(totalPrice)}
-              {!dealerEnabled
-                ? ` · +${earnedPoints.toLocaleString('en-US')} Strong Pts`
-                : ' · Dealer Net Applied at Checkout'}
+              {dealerEnabled
+                ? ` · Est. dealer net ${formatMoney(estDealerTotal)}`
+                : ` · Earns ~${earnedPoints.toLocaleString('en-US')} Strong Pts`}
+            </Text>
+            <Text style={styles.telNote}>
+              Speeds are estimates, not guarantees. Real results depend on your ski&apos;s
+              condition, the water, rider weight and fuel.
+              {dealerEnabled
+                ? ' Checkout charges retail; the shop confirms dealer pricing on your invoice.'
+                : ''}
+              {benchEcuSelected
+                ? ' The ECU tune is a mail-in service: after checkout you send your ECU to the Winter Park bench.'
+                : ''}
             </Text>
           </View>
         </View>
@@ -232,8 +286,7 @@ export default function BuildEstimatorScreen() {
           {compatibleMods.map((m) => {
             const on = Boolean(selectedMods[m.id]);
             const override = m.hullHandles?.[hull.id];
-            const handle =
-              m.id === 'ecu' ? hull.ecuHandle : override?.handle || m.handle || hull.ecuHandle;
+            const handle = m.id === 'ecu' ? hull.ecuHandle : override?.handle || m.handle || '';
             const prod = productMap[handle];
             const msrp =
               prod?.price ?? (m.id === 'ecu' ? hull.ecuPrice : override?.price ?? m.fallbackPrice);
@@ -267,7 +320,9 @@ export default function BuildEstimatorScreen() {
             </Text>
             <Text style={styles.stickySub} numberOfLines={1}>
               {resolvedSelected.length} part{resolvedSelected.length === 1 ? '' : 's'} selected
-              {!dealerEnabled ? ` · +${earnedPoints.toLocaleString('en-US')} pts` : ' · Dealer Net'}
+              {dealerEnabled
+                ? ` · est. net ${formatMoney(estDealerTotal)}`
+                : ` · earns ~${earnedPoints.toLocaleString('en-US')} pts`}
             </Text>
           </View>
           <Pressable
@@ -407,6 +462,13 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.monoBold,
     fontSize: 12,
     fontWeight: '700',
+  },
+  telNote: {
+    marginTop: 5,
+    color: COLORS.muted,
+    fontFamily: FONTS.regular,
+    fontSize: 11,
+    lineHeight: 15,
   },
   modRow: {
     flexDirection: 'row',

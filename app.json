@@ -14,16 +14,10 @@
       "backgroundColor": "#111318"
     },
     "ios": {
-      "supportsTablet": true,
+      "supportsTablet": false,
       "bundleIdentifier": "com.deanstrong.watercraft",
-      "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "Dean Strong uses GPS location on the water to measure top speed (MPH), 0-60/0-75/0-80 acceleration pulls, and save telemetry runs to your Ski Garage.",
-        "NSLocationAlwaysAndWhenInUseUsageDescription": "Dean Strong uses background GPS so you can lock your phone inside a waterproof pouch or glovebox while recording your top speed, splits, and lake track.",
-        "UIBackgroundModes": [
-          "location"
-        ],
-        "NSCameraUsageDescription": "Dean Strong uses the camera to scan PWC part barcodes and take watercraft photos for Speed Cards and the Rider Club.",
-        "NSPhotoLibraryUsageDescription": "Dean Strong accesses your photo library so you can attach watercraft photos to GPS Top-Speed Share Cards and Rider Club posts."
+      "config": {
+        "usesNonExemptEncryption": false
       }
     },
     "android": {
@@ -35,11 +29,15 @@
       "permissions": [
         "ACCESS_FINE_LOCATION",
         "ACCESS_COARSE_LOCATION",
-        "ACCESS_BACKGROUND_LOCATION",
         "FOREGROUND_SERVICE",
         "FOREGROUND_SERVICE_LOCATION",
         "CAMERA",
         "POST_NOTIFICATIONS"
+      ],
+      "blockedPermissions": [
+        "android.permission.ACCESS_BACKGROUND_LOCATION",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW"
       ]
     },
     "plugins": [
@@ -52,15 +50,32 @@
       [
         "expo-location",
         {
-          "locationAlwaysAndWhenInUsePermission": "Allow Dean Strong to record GPS speed and lake tracks while your phone is locked in a waterproof pouch or glovebox.",
-          "locationWhenInUsePermission": "Allow Dean Strong to measure live GPS top speed (MPH), 0-60/0-75/0-80 pulls, and distance on the water.",
+          "locationWhenInUsePermission": "Dean Strong uses your location while you record a GPS speed run to measure your speed, acceleration times and distance. If you lock your phone during a run, recording continues until you stop it.",
+          "locationFullAccuracyPermission": "Dean Strong needs your precise location to measure GPS speed accurately.",
+          "locationAlwaysAndWhenInUsePermission": false,
+          "locationAlwaysPermission": false,
+          "motionUsagePermission": false,
           "isIosBackgroundLocationEnabled": true,
-          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": false,
           "isAndroidForegroundServiceEnabled": true
         }
       ],
-      "expo-camera",
-      "expo-image-picker",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Dean Strong uses the camera to scan part barcodes so you can look up the part.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Dean Strong lets you choose a photo of your ski to put on your Speed Card.",
+          "cameraPermission": "Dean Strong uses the camera to scan part barcodes so you can look up the part.",
+          "microphonePermission": false
+        }
+      ],
       "expo-notifications",
       "expo-web-browser",
       "expo-font",

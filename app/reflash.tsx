@@ -113,7 +113,7 @@ export default function ReflashCenterScreen() {
 
   const handleAddReflash = async (handle: string) => {
     const prod = productMap[handle];
-    if (!prod?.primaryVariantId) {
+    if (!prod?.primaryVariantId || prod.variants.length > 1 || !prod.availableForSale) {
       router.push(`/product/${encodeURIComponent(handle)}`);
       return;
     }
@@ -281,7 +281,13 @@ export default function ReflashCenterScreen() {
                   ) : (
                     <>
                       <Ionicons name="flash" size={15} color={COLORS.white} />
-                      <Text style={styles.tierAddTxt}>Add Bench Flash to Cart</Text>
+                      <Text style={styles.tierAddTxt}>
+                        {prod && prod.variants.length > 1
+                          ? 'Choose Options'
+                          : prod && !prod.availableForSale
+                            ? 'Sold Out · View Details'
+                            : 'Add Bench Flash to Cart'}
+                      </Text>
                     </>
                   )}
                 </Pressable>

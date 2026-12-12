@@ -66,7 +66,9 @@ export default function PackagesHubScreen() {
 
   const handleAddKit = async (kit: HubKit) => {
     const prod = productMap[kit.handle];
-    if (!prod || !prod.primaryVariantId) {
+    // Kits with options (or that can't be bought right now) open the part page instead of
+    // quietly adding the first option.
+    if (!prod || !prod.primaryVariantId || prod.variants.length > 1 || !prod.availableForSale) {
       router.push(`/product/${encodeURIComponent(kit.handle)}`);
       return;
     }
@@ -82,7 +84,7 @@ export default function PackagesHubScreen() {
     const prod = productMap[kit.handle];
     toggleBuildListItem({
       handle: kit.handle,
-      variantId: prod?.primaryVariantId || '',
+      variantId: prod && prod.variants.length <= 1 ? prod.primaryVariantId : '',
       title: prod?.title || kit.fallbackTitle,
       vendor: prod?.vendor || "Dean's Team",
       sku: prod?.primarySku || '',
@@ -110,6 +112,10 @@ export default function PackagesHubScreen() {
         <View style={styles.ladderCard}>
           <Text style={styles.eyebrow}>WINTER PARK PROVEN LADDER</Text>
           <Text style={styles.ladderTitle}>Stage 1 to Level 6+ Speed Progression</Text>
+          <Text style={styles.ladderNote}>
+            Speeds are the shop&apos;s estimates for each kit, not guarantees. Real results depend
+            on your ski, the water, rider weight and fuel.
+          </Text>
           <View style={styles.ladderGrid}>
             {STAGE_LADDER.map((col) => {
               const active = stageFilter === col.stage;
@@ -265,8 +271,8 @@ export default function PackagesHubScreen() {
                         {prod?.title || kit.fallbackTitle}
                       </Text>
                       <Text style={styles.kitPrice}>
-                        {formatMoney(showDealer ? dealer.dealerPrice : price)}
-                        {showDealer ? ` · ${dealer.badge}` : ''}
+                        {formatMoney(price)}
+                        {showDealer ? ` · est. dealer ${formatMoney(dealer.dealerPrice)}` : ''}
                       </Text>
                     </View>
                   </Pressable>
@@ -311,7 +317,13 @@ export default function PackagesHubScreen() {
                       ) : (
                         <>
                           <Ionicons name="cart-outline" size={16} color={COLORS.white} />
-                          <Text style={styles.kitAddTxt}>Add Kit</Text>
+                          <Text style={styles.kitAddTxt}>
+                            {prod && prod.variants.length > 1
+                              ? 'Choose'
+                              : prod && !prod.availableForSale
+                                ? 'Sold Out'
+                                : 'Add Kit'}
+                          </Text>
                         </>
                       )}
                     </Pressable>
@@ -365,6 +377,13 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     letterSpacing: 0.4,
     fontWeight: '700',
+  },
+  ladderNote: {
+    marginTop: 4,
+    color: COLORS.muted,
+    fontFamily: FONTS.regular,
+    fontSize: 11,
+    lineHeight: 15,
   },
   ladderGrid: {
     flexDirection: 'row',

@@ -31,12 +31,18 @@ export default function BuildListScreen() {
   const needsOptionCount = buildList.length - addableCount;
   const [busy, setBusy] = useState(false);
 
-  const subtotal = useMemo(() => {
-    return buildList.reduce((acc, item) => {
-      const d = computeDealerNet(item.price, item.tags);
-      return acc + (dealerEnabled && d.hasDealerDiscount ? d.dealerPrice : item.price);
-    }, 0);
-  }, [buildList, dealerEnabled]);
+  // Checkout always charges retail, so the total and the button use retail prices.
+  // Dealer preview only adds an estimated net line underneath.
+  const subtotal = useMemo(() => buildList.reduce((acc, item) => acc + item.price, 0), [buildList]);
+  const estDealerTotal = useMemo(
+    () =>
+      buildList.reduce((acc, item) => {
+        const d = computeDealerNet(item.price, item.tags);
+        return acc + (d.hasDealerDiscount ? d.dealerPrice : item.price);
+      }, 0),
+    [buildList]
+  );
+  const showDealerTotal = dealerEnabled && estDealerTotal < subtotal;
 
   const handleAddAll = async () => {
     setBusy(true);
@@ -96,6 +102,11 @@ export default function BuildListScreen() {
               <View>
                 <Text style={styles.eyebrow}>ESTIMATED BUILD TOTAL</Text>
                 <Text style={styles.sumPrice}>{formatMoney(subtotal)}</Text>
+                {showDealerTotal ? (
+                  <Text style={styles.sumNote}>
+                    Est. dealer net {formatMoney(estDealerTotal)} · confirmed on your invoice
+                  </Text>
+                ) : null}
               </View>
               <Pressable onPress={clearBuildList} style={styles.clearBtn}>
                 <Text style={styles.clearBtnTxt}>Clear All</Text>
@@ -104,7 +115,7 @@ export default function BuildListScreen() {
 
             {buildList.map((item) => {
               const d = computeDealerNet(item.price, item.tags);
-              const price = dealerEnabled && d.hasDealerDiscount ? d.dealerPrice : item.price;
+              const showNet = dealerEnabled && d.hasDealerDiscount;
               return (
                 <View key={item.handle} style={styles.rowCard}>
                   <Pressable
@@ -129,7 +140,10 @@ export default function BuildListScreen() {
                       <Text style={styles.title} numberOfLines={2}>
                         {item.title}
                       </Text>
-                      <Text style={styles.price}>{formatMoney(price)}</Text>
+                      <Text style={styles.price}>
+                        {formatMoney(item.price)}
+                        {showNet ? ` · est. net ${formatMoney(d.dealerPrice)}` : ''}
+                      </Text>
                       {!item.variantId ? (
                         <Text style={styles.vendor}>Choose an option on the part page to add it</Text>
                       ) : null}
@@ -225,6 +239,12 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
+  },
+  sumNote: {
+    marginTop: 2,
+    color: COLORS.muted,
+    fontFamily: FONTS.regular,
+    fontSize: 11,
   },
   clearBtn: {
     backgroundColor: COLORS.surfaceElevated,

@@ -827,18 +827,4 @@ export const RIDER_TESTIMONIALS = [
     author: 'Marcus G.',
     location: 'Orlando, FL',
   },
-  {
-    id: 't4',
-    badge: 'Next-Day Shipping',
-    quote: 'Always great service. I placed my order and received my shipping information the next day — Dustin has always been very helpful.',
-    author: 'Scott R.',
-    location: 'Nashville, TN',
-  },
-  {
-    id: 't5',
-    badge: 'International Rider',
-    quote: "From Dean's Team to Dean Strong, still getting some of the best support in the business. Continue the great service!",
-    author: 'Wayne C.',
-    location: 'Cayman Islands',
-  },
 ];
