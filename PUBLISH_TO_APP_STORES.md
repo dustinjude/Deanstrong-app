@@ -1,85 +1,131 @@
-# Publishing the Official **Dean Strong** iOS & Android App
+# Publishing the Dean Strong App to the App Store and Google Play
 
-Codebase Location: `/home/antigravity/deanstrong-app`  
-Bundle / Package ID: `com.deanstrong.watercraft`  
-URL Scheme: `deanstrong://`  
-Monthly SaaS App Fee: **$0/mo**
+Bundle / package ID: `com.deanstrong.watercraft`
+URL scheme: `deanstrong://`
+Run every command below from the repository root.
 
 ---
 
-## 1. Accounts Needed (100% Under Your Official Name)
+## 1. Accounts you need
 
-| Platform | Cost | Where to Register |
+| Platform | Cost | Where to register |
 |---|---|---|
-| **Expo / EAS** | **$0 Free Tier** | [expo.dev](https://expo.dev) |
-| **Apple Developer Program** | **$99 / year** | [developer.apple.com](https://developer.apple.com) (required for App Store & iPhone TestFlight) |
-| **Google Play Console** | **$25 one-time** | [play.google.com/console](https://play.google.com/console) |
+| **Expo / EAS** | Free tier | [expo.dev](https://expo.dev) |
+| **Apple Developer Program** | $99 / year | [developer.apple.com](https://developer.apple.com) (needed for TestFlight and the App Store) |
+| **Google Play Console** | $25 one-time | [play.google.com/console](https://play.google.com/console) |
 
-> Because there is zero third-party app-builder middleman, you keep 100% ownership of your Apple & Google store listings and $0/mo recurring SaaS fees.
+Register both store accounts under the business name, so the listings belong to Dean Strong.
 
 ---
 
-## 2. Build Real Native iOS `.ipa` & Android `.aab` Binaries (`eas.json`)
-
-From `/home/antigravity/deanstrong-app`:
+## 2. Build and submit with EAS
 
 ```bash
-npm install -g eas-cli
-eas login
+npx eas-cli@latest login
+npx eas-cli@latest init        # once: links this folder to your Expo account
 
-# 1. Initialize project ID once (links this folder to your Expo account)
-eas build:configure
+# Test builds first
+npx eas-cli@latest build --platform android --profile preview   # installable APK
+npx eas-cli@latest build --platform ios --profile preview       # registered test iPhones only
 
-# 2. Build TestFlight / Internal Android APK preview first
-eas build --platform android --profile preview
-eas build --platform ios --profile preview
-
-# 3. Build Store-Ready Production Releases (.ipa + .aab)
-eas build --platform ios --profile production
-eas build --platform android --profile production
-
-# 4. Upload straight to App Store Connect & Google Play Console
-eas submit --platform ios --profile production
-eas submit --platform android --profile production
+# Store builds, then upload to App Store Connect and Google Play
+npx eas-cli@latest build --platform all --profile production
+npx eas-cli@latest submit --platform ios --profile production
+npx eas-cli@latest submit --platform android --profile production
 ```
 
-`eas.json` is already configured with `development`, `preview` (Android APK + iOS simulator/internal), and `production` (`autoIncrement: true`) profiles.
+`eas.json` already has `development`, `preview` and `production` profiles (`production` bumps the build number automatically). iOS preview builds install only on iPhones registered with `eas device:create`. For wider testing, submit a production build to TestFlight.
+
+**Storefront token (recommended).** The app reads the live catalog without a token today. Shopify documents product tags (used for fitment and dealer pricing) as needing one, though, so create a public Storefront API token so this can't break without warning:
+1. In Shopify admin, install the **Headless** sales channel and create a storefront. Copy its **public** access token.
+2. `npx eas-cli@latest env:set --name EXPO_PUBLIC_SHOPIFY_STOREFRONT_TOKEN --value <token> --visibility plaintext --environment production --environment preview`
+
+A public Storefront token is meant to ship inside apps. Never put an Admin API token in the app.
 
 ---
 
-## 3. Passing Apple App Review (Guideline 4.2 Compliance)
+## 3. App Review
 
-Apple rejects apps that only wrap a Shopify website. **Dean Strong Official** ships four genuine native utilities backed by device hardware permissions (`app.json`):
+**What the app does on the phone (Guideline 4.2, "more than a website"):**
+- **GPS speed runs:** live MPH, top speed, acceleration times and distance, saved on the phone.
+- **Part scanner:** the camera reads part barcodes and looks them up in the live catalog.
+- **Ski Garage:** the rider's skis, suggested service intervals and parts matched to the ski.
+- **Speed Cards:** a shareable card built from a saved GPS run.
 
-1. **Live GPS Top-Speed & Run Logger (`GPS Runs`)** — Uses `NSLocationWhenInUseUsageDescription` (`expo-location`) for on-water speed telemetry, `0–60` / `0–75` acceleration splits, SVG speed curves, and Ski Garage speed-gap diagnostics.
-2. **My Ski Garage & Service Hour Tracker (`Garage`)** — Tracks per-hull engine hours, `25h / 50h / 100h` service intervals, 1-tap matched Shopify maintenance reorders, and the Winter Park ECU shipping worksheet.
-3. **Dealer Shop Barcode Scanner (`Dealer`)** — Uses `NSCameraUsageDescription` (`expo-camera`) to scan RIVA / Fizzle / Worx / OEM cartons in a dealer's bay, calculate live Dealer Net pricing from public Shopify tier tags, and dispatch QuickBooks PO requests or Pay Card checkout.
-4. **Push Notifications & Strong Points Wallet (`Rewards`)** — Uses `expo-notifications` for Winter Park ECU return alerts, restocks, and Strong Points Store Credit vouchers (`5 pts / $1`, `50,000 pts` Free `$550` Championship ECU Reflash).
+**Permissions the build asks for (`app.json`):**
+- **Location, While Using only.** The app declares the `location` background mode so a run keeps recording if the phone locks mid-run, and stops when the rider taps Stop. It never asks for Always.
+- **Camera:** scanning part barcodes.
+- **Photos:** picking a photo for a Speed Card.
+- **Not requested:** microphone, motion, Android background location.
 
-> **Tip for Apple App Review Notes:** Tell the reviewer to tap **"Simulate Water Pull"** on `GPS Runs` and **"Quick Sample Barcodes"** on `Dealer` so they can test full telemetry and scanner workflows indoors at Apple HQ.
+**Paste into the App Review notes:**
 
----
+> No account is needed. To see GPS speed recording indoors, open the GPS tab and tap "Try a Demo Run" (simulated speeds; demo runs are not saved). A real run uses location While Using; the location background mode only keeps a run recording if the phone locks during the run. The part scanner is the barcode icon in the search bar on the Home and Shop tabs; without a barcode, type a part name such as "Solas" to search. All products are physical parts or in-shop ECU services, paid for in Shopify's web checkout. Account → Privacy has "Erase My Data".
 
-## 4. Wiring Live Remote Push Alerts (`orders/fulfilled` -> Expo Push)
+**Rider Club** is read-only in v1 (see section 7), so the app has no user-generated content to moderate.
 
-On-device notification permissions and local alerts are already built in `app/(tabs)/rewards.tsx`. To trigger remote lock-screen alerts whenever a mail-in ECU leaves Winter Park:
-
-1. In Shopify Admin (**Settings → Notifications → Webhooks**), create webhooks for **`Fulfillment creation`** (`orders/fulfilled`) and **`Order update`**.
-2. Point the webhook URL to a lightweight serverless endpoint (Cloudflare Worker or Netlify Function) that matches the order email to saved Expo Push Tokens (`ExponentPushToken[...]`) and POSTs to:
-   - Endpoint: `https://exp.host/--/api/v2/push/send`
-   - Payload:
-     ```json
-     {
-       "to": "ExponentPushToken[...]",
-       "sound": "default",
-       "title": "Your Dean Strong ECU Is Returning!",
-       "body": "Tracking #1Z... just left Winter Park, FL. Open Garage for break-in notes."
-     }
-     ```
+**App Privacy questionnaire:** the app contains no analytics or advertising SDKs. GPS runs, the garage and the rider profile stay on the phone. Checkout is Shopify's web checkout.
 
 ---
 
-## 5. Security & Pricing Notes Verified
+## 4. "Your ECU is on its way back" alerts (not built yet)
 
-- Connected strictly to `https://deanstrong.cc/api/2025-10/graphql.json` via tokenless public Storefront GraphQL (`CartCreate`, `CartLinesAdd`, `Collection`, `Search`).
-- **Zero private distributor cost sheets or Admin tokens** are bundled anywhere in client code. Dealer Net previews rely strictly on public catalog tier tags (`dealer-20`, `dealer-ecu-400`, `dealer-kit-10`, `dealer-15`, `dealer-12`, `dealer-1075`).
+The app doesn't send or receive notifications yet. `expo-notifications` is installed, and its config plugin adds the push entitlement, so this can be added in Phase 1 without new store permissions:
+
+1. In Shopify admin (**Settings → Notifications → Webhooks**), add a webhook for **Fulfillment creation**.
+2. Point it at a small serverless endpoint (for example a Cloudflare Worker). The endpoint matches the order's email to the rider's saved Expo push token and posts to `https://exp.host/--/api/v2/push/send`.
+3. In the app, ask for notification permission only after the rider sends in an ECU, and save the push token with their email.
+
+---
+
+## 5. How requests reach the shop
+
+These open the rider's email app with a filled-in message to `support@deanstrong.cc`:
+- custom package requests
+- ECU spec sheets
+- dealer invoice requests and dealer applications
+- data-deletion requests
+
+Nothing reaches the shop until the rider taps Send, and the app tells them so. If the phone has no email app set up, the app opens the share sheet instead. Custom package requests and spec sheets also stay saved on the phone. The shared code is in `src/lib/sendToShop.ts`.
+
+---
+
+## 6. Store setup the app reads
+
+**Fitment.** The app shows "Exact Fit" only when a product has a `fit:<platform-id>` tag. Otherwise it says "Check fitment for your ski", and the ski filter hides parts whose titles name a different model. Platform IDs (`src/lib/pwcData.ts`):
+
+| Tag | Ski |
+|---|---|
+| `fit:gp1800r-svho` | Yamaha GP1800 / GP1800R SVHO |
+| `fit:fx-svho` | Yamaha FX SVHO / Cruiser |
+| `fit:yamaha-ho` | Yamaha VX / FX HO & JetBlaster |
+| `fit:seadoo-325` | Sea-Doo RXP-X / RXT-X 325 |
+| `fit:seadoo-300` | Sea-Doo RXP-X / RXT-X 300 |
+
+A part can carry several `fit:` tags. Kawasaki skis aren't in the garage yet.
+
+**Dealer price preview.** The tier tags `dealer-ecu-400`, `dealer-20`, `dealer-kit-10`, `dealer-15`, `dealer-12` and `dealer-1075` drive estimated dealer prices (`src/lib/pricing.ts`). They're a preview only: checkout charges retail, and the app tells dealers the shop confirms dealer pricing on the invoice. Turning on the preview checks only the email and code format until Phase 1 adds a real dealer sign-in.
+
+**Strong Points.** The earn rate and reward levels in `src/lib/rewards.ts` are copied from the website's Strong Points page. Update both together. Riders check balances and claim rewards on the website.
+
+**Shop details.** Phone, hours, the ECU ship-to address and website links are in `SHOP_CONFIG` (`src/theme/tokens.ts`).
+
+**API version.** `SHOPIFY_API_VERSION` in `src/theme/tokens.ts` is `2026-10`. Shopify supports each version for about a year, then quietly serves an older one. Move to the newest version at least once a year.
+
+---
+
+## 7. Feature switches
+
+`src/config/features.ts`:
+- `clubPosting` (`false`): keeps the Rider Club read-only. Turn it on only after posting has what App Store Guideline 1.2 requires: reporting, blocking, a content filter and a way to act on reports within 24 hours.
+
+---
+
+## 8. Before every release
+
+```bash
+npx tsc --noEmit
+npx expo lint
+npx expo-doctor
+npx expo config --type introspect   # check the permissions listed in section 3
+```

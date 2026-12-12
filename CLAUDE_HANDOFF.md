@@ -1,5 +1,7 @@
 # Engineering & Product Review Handoff — Dean Strong Official Mobile App (iOS & Android)
 
+> **Status, December 2026:** this handoff describes the app as first delivered. The Phase 0 changes on branch `claude/app-review` removed the seeded data, demo tools (Bench Loader, sample codes and barcodes, test push), fake "sent" flows and Always-location permission it mentions. See `CLAUDE_REVIEW.md` for the review and `PUBLISH_TO_APP_STORES.md` for how the app works now.
+
 ## 1. Business & Brand Context
 - **Brand:** Dean Strong Watercraft Performance (`https://deanstrong.cc`, Shopify store `kfdzvu-ik.myshopify.com`, Winter Park, FL).
 - **What We Do:** 8x Pro Stock World Championship PWC tuning shop (Yamaha WaveRunner SVHO/SHO/HO, Sea-Doo 300/325, Kawasaki Ultra 310) + authorized distributor for RIVA Racing, Worx Racing, Solas, Fizzle, Molnar Technologies, FuelTech, and genuine OEM parts. Core flagship high-margin service is our **$550 Mail-In Bench ECU Performance Reflash** (24-hour bench turnaround from Winter Park, FL) and turnkey Stage 1 to Level 6+ Performance Packages.

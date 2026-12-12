@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -80,6 +80,9 @@ export default function ShopScreen() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Each new filter or search bumps this, so a slow reply for an older one is ignored
+  // instead of replacing what the customer is looking at now.
+  const requestSeq = useRef(0);
 
   useEffect(() => {
     if (shopIntent.nonce > 0) {
@@ -99,6 +102,7 @@ export default function ShopScreen() {
       sort: SortOption,
       isRefresh = false
     ) => {
+      const seq = ++requestSeq.current;
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
       setError(null);
@@ -110,14 +114,18 @@ export default function ShopScreen() {
           : vendor
             ? await fetchProductsByVendorPage(vendor, 30, null, apiSort)
             : await fetchCollectionProductsPage(categoryKey, 30, null, apiSort);
+        if (seq !== requestSeq.current) return;
         setProducts(page.items);
         setHasNextPage(page.hasNextPage);
         setEndCursor(page.endCursor);
       } catch (e: any) {
+        if (seq !== requestSeq.current) return;
         setError(e?.message || 'Unable to load live deanstrong.cc catalog.');
       } finally {
-        setLoading(false);
-        setRefreshing(false);
+        if (seq === requestSeq.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
     },
     []
@@ -125,6 +133,7 @@ export default function ShopScreen() {
 
   const handleLoadMore = useCallback(async () => {
     if (loadingMore || !hasNextPage || !endCursor) return;
+    const seq = requestSeq.current;
     setLoadingMore(true);
     try {
       const cleaned = activeSearch.trim();
@@ -134,6 +143,8 @@ export default function ShopScreen() {
         : selectedVendor
           ? await fetchProductsByVendorPage(selectedVendor, 30, endCursor, apiSort)
           : await fetchCollectionProductsPage(selectedCategory, 30, endCursor, apiSort);
+      // The filter changed while this page loaded: it belongs to the old list.
+      if (seq !== requestSeq.current) return;
       setProducts((prev) => {
         const seen = new Set(prev.map((p) => p.id));
         const next = page.items.filter((p) => !seen.has(p.id));
