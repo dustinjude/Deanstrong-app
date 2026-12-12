@@ -86,14 +86,15 @@ export default function HomeScreen() {
   const [fitmentModalOpen, setFitmentModalOpen] = useState(false);
   const [firstRunPrompt, setFirstRunPrompt] = useState(false);
 
-  // First launch: offer (not force) the ski picker once.
+  // First launch: offer (not force) the ski picker once. The sheet opens while rendering so it
+  // shows on the first paint; the effect records that it was offered.
+  if (hydrated && !skiPromptSeen && skis.length === 0 && !firstRunPrompt) {
+    setFirstRunPrompt(true);
+    setFitmentModalOpen(true);
+  }
   useEffect(() => {
-    if (hydrated && !skiPromptSeen && skis.length === 0) {
-      setFirstRunPrompt(true);
-      setFitmentModalOpen(true);
-      markSkiPromptSeen();
-    }
-  }, [hydrated, skiPromptSeen, skis.length, markSkiPromptSeen]);
+    if (firstRunPrompt && !skiPromptSeen) markSkiPromptSeen();
+  }, [firstRunPrompt, skiPromptSeen, markSkiPromptSeen]);
   const [shopModalOpen, setShopModalOpen] = useState(false);
   const [featuredParts, setFeaturedParts] = useState<ProductSummary[]>([]);
   const [newArrivals, setNewArrivals] = useState<ProductSummary[]>([]);
@@ -542,7 +543,7 @@ export default function HomeScreen() {
               <Text style={styles.sectionTitle}>Proven on the Race Course</Text>
             </View>
             <Pressable onPress={() => router.push('/winners-circle')} hitSlop={6} style={{ flexShrink: 0 }}>
-              <Text style={styles.sectionLink}>Winner's Circle →</Text>
+              <Text style={styles.sectionLink}>Winner&apos;s Circle →</Text>
             </Pressable>
           </View>
 

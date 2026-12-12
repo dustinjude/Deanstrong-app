@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Modal,
   Platform,
@@ -52,10 +52,14 @@ export function SkiFitmentModal({
   // With no ski saved yet, go straight to the add form.
   const showAddForm = addingQuickSki || skis.length === 0;
 
-  useEffect(() => {
+  // Each time the sheet opens or closes: clear old errors, and open the add form when asked.
+  // (Adjusted while rendering, React's pattern for state that follows a prop.)
+  const [wasVisible, setWasVisible] = useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
     if (!visible) setFormError(null);
     else if (startAdding) setAddingQuickSki(true);
-  }, [visible, startAdding]);
+  }
 
   const handleClose = () => {
     setAddingQuickSki(false);

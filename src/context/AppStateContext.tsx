@@ -830,15 +830,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [addLinesToCart, showToast]
   );
 
+  const cartId = cart?.id;
+
   const setCartLineQty = useCallback(
     async (lineId: string, qty: number) => {
-      if (!cart?.id) return;
+      if (!cartId) return;
       setCartBusy(true);
       try {
         const result =
           qty <= 0
-            ? await removeCartLines(cart.id, [lineId])
-            : await updateCartLineQty(cart.id, lineId, qty);
+            ? await removeCartLines(cartId, [lineId])
+            : await updateCartLineQty(cartId, lineId, qty);
         applyCartResult(result);
         if (result.warnings.length) showToast(result.warnings[0], 'info');
       } catch (err) {
@@ -847,15 +849,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         setCartBusy(false);
       }
     },
-    [cart?.id, applyCartResult, showToast]
+    [cartId, applyCartResult, showToast]
   );
 
   const removeCartLine = useCallback(
     async (lineId: string) => {
-      if (!cart?.id) return;
+      if (!cartId) return;
       setCartBusy(true);
       try {
-        const result = await removeCartLines(cart.id, [lineId]);
+        const result = await removeCartLines(cartId, [lineId]);
         applyCartResult(result);
       } catch (err) {
         showToast(cartErrorMessage(err), 'error');
@@ -863,7 +865,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         setCartBusy(false);
       }
     },
-    [cart?.id, applyCartResult, showToast]
+    [cartId, applyCartResult, showToast]
   );
 
   const openShopifyCheckout = useCallback(async () => {

@@ -31,7 +31,7 @@ export default function WinnersCircleScreen() {
         <View style={styles.heroCard}>
           <Image source={BRAND_IMAGES.raceHoleshot3Wide} style={styles.heroImg} resizeMode="cover" />
           <View style={styles.heroBody}>
-            <Text style={styles.eyebrow}>DEAN'S TEAM RACING HERITAGE</Text>
+            <Text style={styles.eyebrow}>DEAN&apos;S TEAM RACING HERITAGE</Text>
             <Text style={styles.heroTitle}>Eight Pro Stock World Championships</Text>
             <Text style={styles.heroSub}>
               Thirty-plus years of IJSBA Pro Stock, AquaX, and Mark Hahn Endurance testing built out
@@ -81,7 +81,7 @@ export default function WinnersCircleScreen() {
                 <Text style={styles.revBadge}>{rev.badge.toUpperCase()}</Text>
                 <Ionicons name="checkmark-circle" size={14} color={COLORS.green} />
               </View>
-              <Text style={styles.revQuote}>"{rev.quote}"</Text>
+              <Text style={styles.revQuote}>&ldquo;{rev.quote}&rdquo;</Text>
               <Text style={styles.revAuthor}>
                 {rev.author} · {rev.location}
               </Text>

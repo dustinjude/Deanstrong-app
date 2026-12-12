@@ -239,7 +239,7 @@ export default function CartStackScreen() {
                   </Text>
                   <Text style={styles.dealerNoteSub}>
                     This is an estimate. Checkout charges the retail prices above; your dealer price
-                    is confirmed by the shop on your invoice. Wholesale orders don't earn Strong Points.
+                    is confirmed by the shop on your invoice. Wholesale orders don&apos;t earn Strong Points.
                   </Text>
                 </View>
               ) : (

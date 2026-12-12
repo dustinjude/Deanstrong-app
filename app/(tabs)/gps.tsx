@@ -226,11 +226,8 @@ export default function GpsTabScreen() {
   }, [session.active, session.paused, session.startedAtMs]);
 
   useEffect(() => {
+    if (!activePlatform) return;
     let alive = true;
-    if (!activePlatform) {
-      setUpgradeMap({});
-      return;
-    }
     const handles = activePlatform.upgradeHandles.map((u) => u.handle);
     fetchProductsByHandles(handles)
       .then((res) => {
@@ -658,7 +655,7 @@ export default function GpsTabScreen() {
                         <Text style={styles.runShareText}>Create Speed Card</Text>
                       </Pressable>
                     ) : (
-                      <Text style={styles.runDemoNote}>Simulated runs can't be shared.</Text>
+                      <Text style={styles.runDemoNote}>Simulated runs can&apos;t be shared.</Text>
                     )}
                     <Pressable
                       onPress={() => deleteGpsRun(run.id)}

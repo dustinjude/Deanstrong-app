@@ -78,7 +78,6 @@ export function CommandHeader({
     }
   };
 
-  const hasRightBoth = !hideAccountButton && !hideCartButton;
   const hasRightAny = !hideAccountButton || !hideCartButton;
   const iconColor = dark ? COLORS.white : COLORS.ink;
 

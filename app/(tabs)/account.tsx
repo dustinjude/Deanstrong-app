@@ -111,10 +111,7 @@ export default function AccountTabScreen() {
   }, [accountIntent]);
 
   useEffect(() => {
-    if (!activePlatform) {
-      setPartMap({});
-      return;
-    }
+    if (!activePlatform) return;
     let alive = true;
     const handles = activePlatform.maintenanceHandles.map((m) => m.handle).filter(Boolean);
     fetchProductsByHandles(handles)
