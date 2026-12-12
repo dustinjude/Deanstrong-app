@@ -1,24 +1,74 @@
 {
   "expo": {
-    "name": "deanstrong-app",
-    "slug": "deanstrong-app",
+    "name": "Dean Strong",
+    "slug": "deanstrong-watercraft",
+    "scheme": "deanstrong",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
+    "backgroundColor": "#F2F4F7",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#111318"
+    },
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.deanstrong.watercraft",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "Dean Strong uses GPS location on the water to measure top speed (MPH), 0-60/0-75/0-80 acceleration pulls, and save telemetry runs to your Ski Garage.",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "Dean Strong uses background GPS so you can lock your phone inside a waterproof pouch or glovebox while recording your top speed, splits, and lake track.",
+        "UIBackgroundModes": [
+          "location"
+        ],
+        "NSCameraUsageDescription": "Dean Strong uses the camera to scan PWC part barcodes and take watercraft photos for Speed Cards and the Rider Club.",
+        "NSPhotoLibraryUsageDescription": "Dean Strong accesses your photo library so you can attach watercraft photos to GPS Top-Speed Share Cards and Rider Club posts."
+      }
     },
     "android": {
+      "package": "com.deanstrong.watercraft",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#111318"
       },
-      "predictiveBackGestureEnabled": false
+      "permissions": [
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION",
+        "CAMERA",
+        "POST_NOTIFICATIONS"
+      ]
     },
+    "plugins": [
+      [
+        "expo-router",
+        {
+          "asyncRoutes": false
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Allow Dean Strong to record GPS speed and lake tracks while your phone is locked in a waterproof pouch or glovebox.",
+          "locationWhenInUsePermission": "Allow Dean Strong to measure live GPS top speed (MPH), 0-60/0-75/0-80 pulls, and distance on the water.",
+          "isIosBackgroundLocationEnabled": true,
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      "expo-camera",
+      "expo-image-picker",
+      "expo-notifications",
+      "expo-web-browser",
+      "expo-font",
+      "expo-splash-screen"
+    ],
     "web": {
+      "bundler": "metro",
+      "output": "single",
       "favicon": "./assets/favicon.png"
     }
   }

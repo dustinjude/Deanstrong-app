@@ -1,0 +1,259 @@
+export const MPS_TO_MPH = 2.23693629;
+export const MAX_ACCURACY_METERS = 18;
+export const MAX_PLAUSIBLE_MPH = 125;
+export const MAX_ACCEL_MPH_PER_SEC = 32; // catches sudden single-ping GPS bounces
+export const LAUNCH_ARM_MPH = 3.5;
+export const LAUNCH_TRIGGER_MPH = 5.0;
+export const MAX_TRACK_POINTS = 180;
+
+export interface GpsTrackPoint {
+  lat: number;
+  lon: number;
+  mph: number;
+  t: number; // unix ms
+}
+
+export interface RawGpsFix {
+  latitude: number;
+  longitude: number;
+  speedMps: number | null;
+  accuracyM: number | null;
+  timestampMs: number;
+}
+
+export interface LiveGpsSession {
+  active: boolean;
+  paused: boolean;
+  mode: 'idle' | 'gps' | 'demo';
+  backgroundActive: boolean;
+  skiId: string;
+  skiName: string;
+  startedAtMs: number;
+  currentMph: number;
+  peakMph: number;
+  avgMovingMph: number;
+  movingSumMph: number;
+  movingCount: number;
+  zeroTo60Sec: number | null;
+  zeroTo75Sec: number | null;
+  zeroTo80Sec: number | null;
+  distanceMiles: number;
+  lastAccuracyM: number | null;
+  accuracySumM: number;
+  accuracyCount: number;
+  rejectedSpikes: number;
+  launchArmed: boolean;
+  launchStartMs: number | null;
+  launchHit60: boolean;
+  launchHit75: boolean;
+  launchHit80: boolean;
+  lastFix: { lat: number; lon: number; mph: number; t: number } | null;
+  samples: number[];
+  track: GpsTrackPoint[];
+}
+
+export function createEmptySession(
+  skiId = '',
+  skiName = '',
+  mode: 'idle' | 'gps' | 'demo' = 'idle',
+  backgroundActive = false
+): LiveGpsSession {
+  return {
+    active: mode !== 'idle',
+    paused: false,
+    mode,
+    backgroundActive,
+    skiId,
+    skiName,
+    startedAtMs: mode !== 'idle' ? Date.now() : 0,
+    currentMph: 0,
+    peakMph: 0,
+    avgMovingMph: 0,
+    movingSumMph: 0,
+    movingCount: 0,
+    zeroTo60Sec: null,
+    zeroTo75Sec: null,
+    zeroTo80Sec: null,
+    distanceMiles: 0,
+    lastAccuracyM: null,
+    accuracySumM: 0,
+    accuracyCount: 0,
+    rejectedSpikes: 0,
+    launchArmed: true,
+    launchStartMs: null,
+    launchHit60: false,
+    launchHit75: false,
+    launchHit80: false,
+    lastFix: null,
+    samples: [],
+    track: [],
+  };
+}
+
+export function haversineMiles(lat1: number, lon1: number, lat2: number, lon2: number): number {
+  const R = 3958.8;
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(toRad(lat1)) *
+      Math.cos(toRad(lat2)) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+export function downsampleTrack(points: GpsTrackPoint[], maxPoints = MAX_TRACK_POINTS): GpsTrackPoint[] {
+  if (points.length <= maxPoints) return points;
+  const step = (points.length - 1) / (maxPoints - 1);
+  const out: GpsTrackPoint[] = [];
+  for (let i = 0; i < maxPoints; i++) {
+    out.push(points[Math.round(i * step)]);
+  }
+  return out;
+}
+
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${mins}:${rem.toString().padStart(2, '0')}`;
+}
+
+export function gpsSignalQuality(accuracyM: number | null): {
+  label: string;
+  tier: 'great' | 'good' | 'weak' | 'none';
+} {
+  if (accuracyM === null || !Number.isFinite(accuracyM)) {
+    return { label: 'Searching GPS…', tier: 'none' };
+  }
+  if (accuracyM <= 6) return { label: `Strong Lock (±${Math.round(accuracyM)}m)`, tier: 'great' };
+  if (accuracyM <= 14) return { label: `Good Lock (±${Math.round(accuracyM)}m)`, tier: 'good' };
+  return { label: `Weak Signal (±${Math.round(accuracyM)}m)`, tier: 'weak' };
+}
+
+/**
+ * Pure telemetry reducer: filters noisy fixes, rejects impossible speed spikes,
+ * detects automatic standing-start launches (>= 5 MPH) for 0-60 / 0-75 / 0-80 splits,
+ * accumulates distance, and records the breadcrumb track.
+ */
+export function processGpsFix(session: LiveGpsSession, fix: RawGpsFix): LiveGpsSession {
+  if (!session.active || session.paused) return session;
+
+  const next: LiveGpsSession = {
+    ...session,
+    samples: [...session.samples],
+    track: [...session.track],
+  };
+
+  if (fix.accuracyM !== null && Number.isFinite(fix.accuracyM)) {
+    next.lastAccuracyM = fix.accuracyM;
+    if (fix.accuracyM > MAX_ACCURACY_METERS) {
+      next.rejectedSpikes += 1;
+      return next;
+    }
+    next.accuracySumM += fix.accuracyM;
+    next.accuracyCount += 1;
+  }
+
+  let segmentMiles = 0;
+  let dtSec = 0;
+  if (next.lastFix) {
+    dtSec = Math.max(0.05, (fix.timestampMs - next.lastFix.t) / 1000);
+    segmentMiles = haversineMiles(
+      next.lastFix.lat,
+      next.lastFix.lon,
+      fix.latitude,
+      fix.longitude
+    );
+  }
+
+  // Prefer hardware Doppler speed; fall back to distance/dt when speed is unavailable.
+  let rawMph: number;
+  if (fix.speedMps !== null && Number.isFinite(fix.speedMps) && fix.speedMps >= 0) {
+    rawMph = fix.speedMps * MPS_TO_MPH;
+  } else if (next.lastFix && dtSec > 0.1) {
+    rawMph = (segmentMiles / dtSec) * 3600;
+  } else {
+    rawMph = 0;
+  }
+
+  // Reject physically impossible top speed or single-ping teleport spike.
+  if (rawMph > MAX_PLAUSIBLE_MPH) {
+    next.rejectedSpikes += 1;
+    return next;
+  }
+  if (next.lastFix && dtSec <= 2.5) {
+    const deltaMph = rawMph - next.lastFix.mph;
+    const accelRate = deltaMph / Math.max(0.5, dtSec);
+    if (accelRate > MAX_ACCEL_MPH_PER_SEC) {
+      next.rejectedSpikes += 1;
+      return next;
+    }
+  }
+
+  const mph = Number(Math.max(0, rawMph).toFixed(1));
+  next.currentMph = mph;
+
+  if (next.lastFix && segmentMiles < 0.25) {
+    next.distanceMiles = Number((next.distanceMiles + segmentMiles).toFixed(3));
+  }
+
+  if (mph >= 3) {
+    next.movingSumMph += mph;
+    next.movingCount += 1;
+    next.avgMovingMph = Number((next.movingSumMph / next.movingCount).toFixed(1));
+  }
+
+  if (mph > next.peakMph) {
+    next.peakMph = mph;
+  }
+
+  // Auto-launch split detection: re-arms whenever ski slows below 3.5 MPH.
+  if (mph <= LAUNCH_ARM_MPH) {
+    next.launchArmed = true;
+    next.launchStartMs = null;
+    next.launchHit60 = false;
+    next.launchHit75 = false;
+    next.launchHit80 = false;
+  } else if (next.launchArmed && next.launchStartMs === null && mph >= LAUNCH_TRIGGER_MPH) {
+    next.launchStartMs = fix.timestampMs;
+    next.launchArmed = false;
+  }
+
+  if (next.launchStartMs !== null) {
+    const splitSec = Number(Math.max(0.1, (fix.timestampMs - next.launchStartMs) / 1000).toFixed(2));
+    if (!next.launchHit60 && mph >= 60) {
+      next.launchHit60 = true;
+      if (next.zeroTo60Sec === null || splitSec < next.zeroTo60Sec) {
+        next.zeroTo60Sec = splitSec;
+      }
+    }
+    if (!next.launchHit75 && mph >= 75) {
+      next.launchHit75 = true;
+      if (next.zeroTo75Sec === null || splitSec < next.zeroTo75Sec) {
+        next.zeroTo75Sec = splitSec;
+      }
+    }
+    if (!next.launchHit80 && mph >= 80) {
+      next.launchHit80 = true;
+      if (next.zeroTo80Sec === null || splitSec < next.zeroTo80Sec) {
+        next.zeroTo80Sec = splitSec;
+      }
+    }
+  }
+
+  next.lastFix = { lat: fix.latitude, lon: fix.longitude, mph, t: fix.timestampMs };
+  next.samples.push(mph);
+  if (next.samples.length > 60) {
+    next.samples = next.samples.slice(-60);
+  }
+
+  next.track.push({ lat: fix.latitude, lon: fix.longitude, mph, t: fix.timestampMs });
+  if (next.track.length > MAX_TRACK_POINTS + 40) {
+    next.track = downsampleTrack(next.track, MAX_TRACK_POINTS);
+  }
+
+  return next;
+}
