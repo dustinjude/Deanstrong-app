@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
-  Linking,
   Modal,
   Platform,
   Pressable,
@@ -12,9 +11,10 @@ import {
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, FONTS, RADIUS, SHOP_CONFIG } from '../theme/tokens';
+import { COLORS, FONTS, RADIUS } from '../theme/tokens';
 import { useAppState } from '../context/AppStateContext';
-import { dealerApplicationMailto, verifyDealerAccess } from '../lib/dealerAuth';
+import { DEALER_APPLICATION_EMAIL, verifyDealerAccess } from '../lib/dealerAuth';
+import { emailShop, handOffMessage } from '../lib/sendToShop';
 
 export function DealerSignInModal({
   visible,
@@ -89,8 +89,8 @@ export function DealerSignInModal({
               <Ionicons name="briefcase" size={18} color={COLORS.navy} />
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.eyebrow}>AUTHORIZED DEALERS</Text>
-              <Text style={styles.title}>Dealer Sign-In</Text>
+              <Text style={styles.eyebrow}>FOR APPROVED DEALERS</Text>
+              <Text style={styles.title}>Dealer Price Preview</Text>
             </View>
             <Pressable
               onPress={onClose}
@@ -103,8 +103,9 @@ export function DealerSignInModal({
           </View>
 
           <Text style={styles.sub}>
-            Unlock -20% RIVA / Worx / Fizzle, the $400 Yamaha ECU reflash, barcode quick-order and
-            QuickBooks invoices.
+            See estimated dealer net prices, build orders by barcode or SKU, and email them to the
+            shop for an invoice. Checkout in the app charges retail; the shop confirms dealer
+            pricing on each invoice.
           </Text>
 
           <Text style={styles.lbl}>Shop Name</Text>
@@ -115,7 +116,7 @@ export function DealerSignInModal({
             placeholderTextColor={COLORS.muted}
             style={styles.input}
           />
-          <Text style={styles.lbl}>Approved Dealer Email</Text>
+          <Text style={styles.lbl}>Dealer Email</Text>
           <TextInput
             value={email}
             onChangeText={setEmail}
@@ -137,19 +138,6 @@ export function DealerSignInModal({
             onSubmitEditing={handleSubmit}
           />
 
-          <Pressable
-            onPress={() => {
-              setShopName('Winter Park Performance Shop');
-              setEmail('dealer@shop.com');
-              setCode('4821');
-              setError(null);
-            }}
-            style={styles.demoFillBtn}
-          >
-            <Ionicons name="flash-outline" size={14} color={COLORS.navy} />
-            <Text style={styles.demoFillTxt}>Fill Demo Dealer Credentials</Text>
-          </Pressable>
-
           {error ? (
             <View style={styles.errorBox}>
               <Ionicons name="alert-circle" size={16} color={COLORS.red} />
@@ -167,13 +155,17 @@ export function DealerSignInModal({
             ) : (
               <Ionicons name="lock-open-outline" size={16} color={COLORS.white} />
             )}
-            <Text style={styles.primaryTxt}>Sign In &amp; Turn On Dealer Pricing</Text>
+            <Text style={styles.primaryTxt}>Turn On Dealer Preview</Text>
           </Pressable>
 
           <Pressable
-            onPress={() =>
-              Linking.openURL(dealerApplicationMailto(SHOP_CONFIG.supportEmail)).catch(() => {})
-            }
+            onPress={async () => {
+              const result = await emailShop(
+                DEALER_APPLICATION_EMAIL.subject,
+                DEALER_APPLICATION_EMAIL.body
+              );
+              if (result !== 'email') setError(handOffMessage(result));
+            }}
             style={styles.secondary}
           >
             <Text style={styles.secondaryTxt}>Not a dealer yet? Apply for a dealer account →</Text>
@@ -266,23 +258,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: COLORS.ink,
     backgroundColor: COLORS.surfaceElevated,
-  },
-  demoFillBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    minHeight: 38,
-    borderRadius: RADIUS.sm,
-    borderWidth: 1,
-    borderColor: '#C5D5F3',
-    backgroundColor: COLORS.blueSoft,
-  },
-  demoFillTxt: {
-    color: COLORS.navy,
-    fontFamily: FONTS.bold,
-    fontSize: 12,
-    fontWeight: '700',
   },
   errorBox: {
     flexDirection: 'row',

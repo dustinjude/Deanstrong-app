@@ -306,9 +306,3 @@ export const PWC_PLATFORMS: PwcPlatformSpec[] = [
   },
 ];
 
-export const DEMO_BARCODES = [
-  { label: 'Level 5 Kit (DTL5-GPR)', code: 'DTL5-GPR' },
-  { label: 'Fizzle 325 Cooler (FF-SD-IC-0090)', code: 'FF-SD-IC-0090' },
-  { label: 'Solas 13/18 Prop (YV-CD-13/18)', code: 'YV-CD-13/18' },
-  { label: 'Billet Cover Knobs (RY19040-KS-BK)', code: 'RY19040-KS-BK' },
-];

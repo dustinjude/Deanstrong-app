@@ -429,24 +429,21 @@ export async function fetchProductsByHandles(handles: string[]): Promise<Record<
   return out;
 }
 
+/**
+ * Finds parts by SKU, part number or words. The Storefront API has no SKU filter (an unknown
+ * `sku:` field is ignored and matches unrelated parts), but its full-text search does index
+ * variant SKUs, so search the text and put exact SKU matches first.
+ */
 export async function lookupBySkuOrQuery(input: string): Promise<ProductSummary[]> {
   const raw = input.trim();
   if (!raw) return [];
-  // Only plain SKU-like tokens go into Shopify's search syntax; anything else is a text search.
-  const token = raw.replace(/[^A-Za-z0-9._-]/g, '');
-  if (token && token === raw) {
-    const exactSkuData = await storefrontGql<{ products: { nodes: any[] } }>(
-      `query ($q: String!) {
-        products(first: 8, query: $q) {
-          nodes { ${PRODUCT_FIELDS} }
-        }
-      }`,
-      { q: `sku:${token} OR title:*${token}*` }
-    );
-    const hits = (exactSkuData.products?.nodes || []).map(mapProduct);
-    if (hits.length > 0) return hits;
-  }
-  return searchProducts(raw, 8);
+  const hits = await searchProducts(raw, 8);
+  const needle = raw.toLowerCase();
+  const isExact = (p: ProductSummary) =>
+    (p.primarySku || '').toLowerCase() === needle ||
+    p.variants.some((v) => (v.sku || '').toLowerCase() === needle);
+  const exact = hits.filter(isExact);
+  return exact.length ? [...exact, ...hits.filter((p) => !isExact(p))] : hits;
 }
 
 export async function createCart(lines: CartLineInputPayload[], note = ''): Promise<CartMutationResult> {

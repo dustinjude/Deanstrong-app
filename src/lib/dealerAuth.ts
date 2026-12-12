@@ -29,18 +29,18 @@ export async function verifyDealerAccess(
   if (cleanCode.length < 4) {
     return { ok: false, message: 'Enter the dealer access code from your Dean Strong welcome email.' };
   }
-  // Preview build: format-validated only. Wholesale pricing is still enforced server-side by
-  // Shopify dealer customer segments at checkout, so retail customers can never pay dealer net.
+  // Preview build: the email and code are only format-checked, so this is a price preview, not
+  // a sign-in. The estimated net prices come from public product tags, checkout in the app
+  // charges retail, and the shop applies dealer pricing on its invoices. Phase 1 replaces this
+  // with a server check against Shopify customers tagged `dealer`.
   return {
     ok: true,
-    message: 'Dealer pricing on. Final dealer pricing applies at checkout with your approved dealer email.',
+    message: 'Dealer price preview on. The shop confirms dealer pricing on your invoice.',
   };
 }
 
-export function dealerApplicationMailto(supportEmail: string): string {
-  const subject = encodeURIComponent('Dealer Account Application — Dean Strong App');
-  const body = encodeURIComponent(
-    'Shop name:\nContact name:\nPhone:\nShop address:\nBrands you service (Yamaha / Sea-Doo / Kawasaki):\nResale certificate # (attach):\n'
-  );
-  return `mailto:${supportEmail}?subject=${subject}&body=${body}`;
-}
+export const DEALER_APPLICATION_EMAIL = {
+  subject: 'Dealer Account Application (Dean Strong App)',
+  body:
+    'Shop name:\nContact name:\nPhone:\nShop address:\nBrands you service (Yamaha / Sea-Doo / Kawasaki):\nResale certificate # (attach):\n',
+};

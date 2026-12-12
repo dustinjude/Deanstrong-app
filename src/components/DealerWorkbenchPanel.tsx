@@ -4,7 +4,6 @@ import {
   Modal,
   Platform,
   Pressable,
-  ScrollView,
   StyleSheet,
   Switch,
   Text,
@@ -17,9 +16,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { COLORS, FONTS, RADIUS, SHOP_CONFIG } from '../theme/tokens';
 import { summarizeDealerOrder, useAppState } from '../context/AppStateContext';
 import { DealerSignInModal } from './DealerSignInModal';
-import { DEMO_BARCODES } from '../lib/pwcData';
 import { lookupBySkuOrQuery, ProductSummary } from '../lib/shopify';
 import { computeDealerNet, formatMoney } from '../lib/pricing';
+import { emailShop, handOffMessage, HandOffResult } from '../lib/sendToShop';
 
 export function DealerWorkbenchPanel({
   autoExpandScanner = false,
@@ -45,13 +44,14 @@ export function DealerWorkbenchPanel({
   } = useAppState();
 
   const [permission, requestPermission] = useCameraPermissions();
-  const [scannerOpen, setScannerOpen] = useState(autoExpandScanner);
+  const [scannerOpen, setScannerOpen] = useState(autoExpandScanner && Platform.OS !== 'web');
   const [skuInput, setSkuInput] = useState('');
   const [lookupLoading, setLookupLoading] = useState(false);
   const [results, setResults] = useState<ProductSummary[]>([]);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [qbModalVisible, setQbModalVisible] = useState(false);
-  const [qbSentMessage, setQbSentMessage] = useState<string | null>(null);
+  const [invoiceModalVisible, setInvoiceModalVisible] = useState(false);
+  const [invoiceHandOff, setInvoiceHandOff] = useState<HandOffResult | null>(null);
+  const [invoiceError, setInvoiceError] = useState<string | null>(null);
   const [signInOpen, setSignInOpen] = useState(false);
 
   const summary = summarizeDealerOrder(dealerQuickOrder);
@@ -59,7 +59,7 @@ export function DealerWorkbenchPanel({
   const handleLookup = async (rawCode: string) => {
     const cleaned = rawCode.trim();
     if (!cleaned) {
-      setStatusMessage('Enter a part SKU or tap a sample barcode below.');
+      setStatusMessage('Enter a SKU, part number or part name.');
       return;
     }
     setSkuInput(cleaned);
@@ -69,10 +69,10 @@ export function DealerWorkbenchPanel({
       const found = await lookupBySkuOrQuery(cleaned);
       setResults(found);
       if (found.length === 0) {
-        setStatusMessage(`No live Shopify matches for "${cleaned}".`);
+        setStatusMessage(`No parts on deanstrong.cc match "${cleaned}". Call the shop to check.`);
       }
-    } catch (e: any) {
-      setStatusMessage(e?.message || 'Unable to query Shopify SKU.');
+    } catch {
+      setStatusMessage("Couldn't reach the store. Check your connection and try again.");
     } finally {
       setLookupLoading(false);
     }
@@ -84,112 +84,158 @@ export function DealerWorkbenchPanel({
       return;
     }
     if (Platform.OS === 'web') {
-      setScannerOpen(true);
-      setStatusMessage(
-        'Native camera barcode scanning runs on iOS/Android. Tap a bench sample SKU below or enter a part number.'
-      );
+      setStatusMessage('Barcode scanning works in the iPhone and Android apps. Type a part number below.');
       return;
     }
     if (!permission?.granted) {
       const res = await requestPermission();
       if (!res.granted) {
-        setStatusMessage('Camera permission denied. Enter SKU manually below.');
+        setStatusMessage('Camera access is off. Type the SKU or part number below instead.');
         return;
       }
     }
     setScannerOpen(true);
   };
 
-  const handlePayCard = async () => {
+  const handleAddOrderToCart = async () => {
     if (dealerQuickOrder.length === 0 || cartBusy) return;
-    await pushDealerQuickOrderToCart();
-    router.push('/cart');
+    const ok = await pushDealerQuickOrderToCart();
+    if (ok) router.push('/cart');
+  };
+
+  const openInvoiceModal = () => {
+    setInvoiceHandOff(null);
+    setInvoiceError(null);
+    setInvoiceModalVisible(true);
+  };
+
+  const handleEmailInvoiceRequest = async () => {
+    const shop = dealerShopName.trim();
+    const billing = dealerEmail.trim();
+    if (!shop || !billing) {
+      setInvoiceError('Add your shop name and billing email above first.');
+      return;
+    }
+    setInvoiceError(null);
+    const lines = dealerQuickOrder.map((item) => {
+      const net = computeDealerNet(item.msrp, item.tags);
+      return `${item.quantity} x ${item.sku || item.handle}  ${item.title}  (est. net ${formatMoney(
+        net.dealerPrice
+      )} ea)`;
+    });
+    const po = dealerPoNumber.trim();
+    const body = [
+      'Hi Dean Strong team,',
+      '',
+      'Please send an invoice at our dealer pricing for this order:',
+      '',
+      ...lines,
+      '',
+      `Estimated dealer net total: ${formatMoney(summary.dealerTotal)} (retail ${formatMoney(summary.msrpTotal)})`,
+      '',
+      `Shop: ${shop}`,
+      `Billing email: ${billing}`,
+      po ? `PO #: ${po}` : 'PO #: none',
+      '',
+      'Sent from the Dean Strong app',
+    ].join('\n');
+    const result = await emailShop(`Dealer invoice request: ${shop}${po ? ` (PO ${po})` : ''}`, body);
+    setInvoiceHandOff(result);
   };
 
   return (
     <View style={styles.wrap}>
       <DealerSignInModal visible={signInOpen} onClose={() => setSignInOpen(false)} />
-      {/* Dealer Shop Profile Card (mode switch shown only on standalone /scanner) */}
-      <View style={styles.card}>
-        {!hideModeCard ? (
-          <View style={styles.modeHeader}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.eyebrow}>AUTHORIZED SHOP PORTAL</Text>
-              <Text style={styles.cardTitle}>Dealer Net Pricing Mode</Text>
-              <Text style={styles.cardSub}>
-                -20% RIVA / Worx / Fizzle · $400 Yamaha ECU Reflash · -10% Kits
-              </Text>
-            </View>
-            <Switch
-              value={dealerEnabled}
-              onValueChange={(next) => (next ? setSignInOpen(true) : setDealerEnabled(false))}
-              trackColor={{ false: COLORS.borderStrong, true: '#BBF7D0' }}
-              thumbColor={dealerEnabled ? COLORS.greenBright : '#FFFFFF'}
-            />
-          </View>
-        ) : (
-          <View>
-            <Text style={styles.eyebrow}>DEALER SHOP PROFILE &amp; PO HEADER</Text>
-            <Text style={styles.cardTitle}>Wholesale Billing Details</Text>
-          </View>
-        )}
 
-        <View style={styles.profileInputs}>
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Shop Name</Text>
-            <TextInput
-              value={dealerShopName}
-              onChangeText={(txt) => updateDealerProfile(txt, dealerEmail, dealerPoNumber)}
-              placeholder="Dealer Shop Name"
-              placeholderTextColor={COLORS.muted}
-              style={styles.input}
-            />
-          </View>
-          <View style={styles.twoCol}>
-            <View style={[styles.fieldGroup, { flex: 1.4 }]}>
-              <Text style={styles.fieldLabel}>Billing Email</Text>
-              <TextInput
-                value={dealerEmail}
-                onChangeText={(txt) => updateDealerProfile(dealerShopName, txt, dealerPoNumber)}
-                placeholder="Dealer Billing Email"
-                placeholderTextColor={COLORS.muted}
-                style={styles.input}
+      {!hideModeCard || dealerEnabled ? (
+        <View style={styles.card}>
+          {!hideModeCard ? (
+            <View style={styles.modeHeader}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.eyebrow}>DEALERS</Text>
+                <Text style={styles.cardTitle}>Dealer Price Preview</Text>
+                <Text style={styles.cardSub}>
+                  Shows estimated dealer net. The shop confirms dealer pricing on your invoice.
+                </Text>
+              </View>
+              <Switch
+                value={dealerEnabled}
+                onValueChange={(next) => (next ? setSignInOpen(true) : setDealerEnabled(false))}
+                trackColor={{ false: COLORS.borderStrong, true: '#BBF7D0' }}
+                thumbColor={dealerEnabled ? COLORS.greenBright : '#FFFFFF'}
+                accessibilityLabel="Dealer price preview"
               />
             </View>
-            <View style={[styles.fieldGroup, { flex: 0.85 }]}>
-              <Text style={styles.fieldLabel}>PO #</Text>
-              <TextInput
-                value={dealerPoNumber}
-                onChangeText={(txt) => updateDealerProfile(dealerShopName, dealerEmail, txt)}
-                placeholder="PO #"
-                placeholderTextColor={COLORS.muted}
-                style={styles.input}
-              />
+          ) : (
+            <View>
+              <Text style={styles.eyebrow}>DEALER ORDER DETAILS</Text>
+              <Text style={styles.cardTitle}>Billing Details</Text>
             </View>
-          </View>
+          )}
+
+          {dealerEnabled ? (
+            <View style={styles.profileInputs}>
+              <View style={styles.fieldGroup}>
+                <Text style={styles.fieldLabel}>Shop Name</Text>
+                <TextInput
+                  value={dealerShopName}
+                  onChangeText={(txt) => updateDealerProfile(txt, dealerEmail, dealerPoNumber)}
+                  placeholder="Your shop's name"
+                  placeholderTextColor={COLORS.muted}
+                  style={styles.input}
+                />
+              </View>
+              <View style={styles.twoCol}>
+                <View style={[styles.fieldGroup, { flex: 1.4 }]}>
+                  <Text style={styles.fieldLabel}>Billing Email</Text>
+                  <TextInput
+                    value={dealerEmail}
+                    onChangeText={(txt) => updateDealerProfile(dealerShopName, txt, dealerPoNumber)}
+                    placeholder="billing@yourshop.com"
+                    placeholderTextColor={COLORS.muted}
+                    autoCapitalize="none"
+                    keyboardType="email-address"
+                    style={styles.input}
+                  />
+                </View>
+                <View style={[styles.fieldGroup, { flex: 0.85 }]}>
+                  <Text style={styles.fieldLabel}>PO #</Text>
+                  <TextInput
+                    value={dealerPoNumber}
+                    onChangeText={(txt) => updateDealerProfile(dealerShopName, dealerEmail, txt)}
+                    placeholder="Optional"
+                    placeholderTextColor={COLORS.muted}
+                    style={styles.input}
+                  />
+                </View>
+              </View>
+            </View>
+          ) : null}
         </View>
-      </View>
+      ) : null}
 
-      {/* Scanner & SKU Lookup Card */}
+      {/* Scanner & SKU lookup */}
       <View style={styles.card}>
         <View style={styles.scannerTopRow}>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={styles.cardTitle}>Barcode &amp; SKU Bench Scanner</Text>
+            <Text style={styles.cardTitle}>Barcode &amp; SKU Lookup</Text>
             <Text style={styles.cardSub}>
-              Scan box QR/barcode or punch in OEM / Fizzle / RIVA SKUs
+              Scan a box barcode or type a SKU, part number or part name
             </Text>
           </View>
-          <Pressable
-            onPress={handleToggleScanner}
-            style={({ pressed }) => [styles.camBtn, pressed && styles.pressed]}
-          >
-            <Ionicons
-              name={scannerOpen ? 'close-outline' : 'scan-outline'}
-              size={15}
-              color={COLORS.white}
-            />
-            <Text style={styles.camBtnText}>{scannerOpen ? 'Close' : 'Scan'}</Text>
-          </Pressable>
+          {Platform.OS !== 'web' ? (
+            <Pressable
+              onPress={handleToggleScanner}
+              style={({ pressed }) => [styles.camBtn, pressed && styles.pressed]}
+            >
+              <Ionicons
+                name={scannerOpen ? 'close-outline' : 'scan-outline'}
+                size={15}
+                color={COLORS.white}
+              />
+              <Text style={styles.camBtnText}>{scannerOpen ? 'Close' : 'Scan'}</Text>
+            </Pressable>
+          ) : null}
         </View>
 
         {scannerOpen && Platform.OS !== 'web' ? (
@@ -215,6 +261,7 @@ export function DealerWorkbenchPanel({
             placeholderTextColor={COLORS.muted}
             style={styles.skuInput}
             autoCapitalize="characters"
+            returnKeyType="search"
           />
           <Pressable
             onPress={() => handleLookup(skuInput)}
@@ -228,33 +275,21 @@ export function DealerWorkbenchPanel({
           </Pressable>
         </View>
 
-        <Text style={styles.sampleLabel}>Quick Bench Sample Barcodes:</Text>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.sampleRow}
-        >
-          {DEMO_BARCODES.map((b) => (
-            <Pressable
-              key={b.code}
-              onPress={() => handleLookup(b.code)}
-              style={({ pressed }) => [styles.sampleChip, pressed && styles.pressed]}
-            >
-              <Ionicons name="barcode-outline" size={14} color={COLORS.navy} />
-              <Text style={styles.sampleChipText}>{b.label}</Text>
-            </Pressable>
-          ))}
-        </ScrollView>
-
         {statusMessage ? <Text style={styles.statusMsg}>{statusMessage}</Text> : null}
 
         {results.length > 0 ? (
           <View style={styles.resultsList}>
             {results.slice(0, 6).map((prod) => {
               const net = computeDealerNet(prod.price, prod.tags);
+              const showNet = dealerEnabled && net.hasDealerDiscount;
+              const canQuickAdd = dealerEnabled && prod.variants.length <= 1 && prod.availableForSale;
               return (
                 <View key={prod.id} style={styles.resultRow}>
-                  <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                  <Pressable
+                    onPress={() => router.push(`/product/${encodeURIComponent(prod.handle)}`)}
+                    style={{ flex: 1, minWidth: 0, gap: 2 }}
+                    accessibilityRole="link"
+                  >
                     <Text style={styles.resultTitle} numberOfLines={2}>
                       {prod.title}
                     </Text>
@@ -263,29 +298,35 @@ export function DealerWorkbenchPanel({
                     </Text>
                     <View style={styles.resultPriceLine}>
                       <Text style={styles.resultNet}>
-                        {net.hasDealerDiscount
-                          ? `Net ${formatMoney(net.dealerPrice)}`
-                          : formatMoney(prod.price)}
+                        {showNet ? `Est. net ${formatMoney(net.dealerPrice)}` : formatMoney(prod.price)}
                       </Text>
-                      {net.hasDealerDiscount ? (
+                      {showNet ? (
                         <>
-                          <Text style={styles.resultStrike}>
-                            {formatMoney(net.msrpPrice)}
-                          </Text>
+                          <Text style={styles.resultStrike}>{formatMoney(net.msrpPrice)}</Text>
                           <View style={styles.netTag}>
                             <Text style={styles.netTagText}>{net.badge}</Text>
                           </View>
                         </>
                       ) : null}
                     </View>
-                  </View>
-                  <Pressable
-                    onPress={() => addDealerQuickItem(prod, 1)}
-                    style={({ pressed }) => [styles.addSheetBtn, pressed && styles.pressed]}
-                  >
-                    <Ionicons name="add" size={15} color={COLORS.white} />
-                    <Text style={styles.addSheetText}>Add</Text>
                   </Pressable>
+                  {canQuickAdd ? (
+                    <Pressable
+                      onPress={() => addDealerQuickItem(prod, 1)}
+                      style={({ pressed }) => [styles.addSheetBtn, pressed && styles.pressed]}
+                      accessibilityLabel={`Add ${prod.title} to the dealer order`}
+                    >
+                      <Ionicons name="add" size={15} color={COLORS.white} />
+                      <Text style={styles.addSheetText}>Add</Text>
+                    </Pressable>
+                  ) : (
+                    <Pressable
+                      onPress={() => router.push(`/product/${encodeURIComponent(prod.handle)}`)}
+                      style={({ pressed }) => [styles.addSheetBtn, pressed && styles.pressed]}
+                    >
+                      <Text style={styles.addSheetText}>View</Text>
+                    </Pressable>
+                  )}
                 </View>
               );
             })}
@@ -293,116 +334,120 @@ export function DealerWorkbenchPanel({
         ) : null}
       </View>
 
-      {/* Quick-Order Sheet */}
-      <View style={styles.card}>
-        <View style={styles.sheetHeader}>
-          <Text style={styles.cardTitle}>
-            Quick-Order Sheet ({dealerQuickOrder.length})
-          </Text>
-          {dealerQuickOrder.length > 0 ? (
-            <Pressable onPress={clearDealerQuickOrder} hitSlop={8}>
-              <Text style={styles.clearLink}>Clear</Text>
-            </Pressable>
-          ) : null}
+      {/* Dealer quick order */}
+      {dealerEnabled ? (
+        <View style={styles.card}>
+          <View style={styles.sheetHeader}>
+            <Text style={styles.cardTitle}>Dealer Order ({dealerQuickOrder.length})</Text>
+            {dealerQuickOrder.length > 0 ? (
+              <Pressable onPress={clearDealerQuickOrder} hitSlop={8}>
+                <Text style={styles.clearLink}>Clear</Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {dealerQuickOrder.length === 0 ? (
+            <Text style={styles.emptySheet}>
+              Scan or look up parts above to build your order. Parts with options are chosen on
+              the part page.
+            </Text>
+          ) : (
+            <>
+              <View style={styles.sheetItems}>
+                {dealerQuickOrder.map((item) => {
+                  const calc = computeDealerNet(item.msrp, item.tags);
+                  return (
+                    <View key={item.variantId} style={styles.sheetRow}>
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={styles.sheetItemTitle} numberOfLines={1}>
+                          {item.title}
+                        </Text>
+                        <Text style={styles.sheetItemSub}>
+                          {item.sku || item.handle} · Est. net {formatMoney(calc.dealerPrice)} ea
+                        </Text>
+                      </View>
+                      <View style={styles.qtyBox}>
+                        <Pressable
+                          onPress={() => updateDealerQuickQty(item.variantId, -1)}
+                          hitSlop={4}
+                          style={styles.qtyBtn}
+                          accessibilityLabel="Decrease quantity"
+                        >
+                          <Text style={styles.qtyBtnText}>−</Text>
+                        </Pressable>
+                        <Text style={styles.qtyVal}>{item.quantity}</Text>
+                        <Pressable
+                          onPress={() => updateDealerQuickQty(item.variantId, 1)}
+                          hitSlop={4}
+                          style={styles.qtyBtn}
+                          accessibilityLabel="Increase quantity"
+                        >
+                          <Text style={styles.qtyBtnText}>+</Text>
+                        </Pressable>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+
+              <View style={styles.totalsBox}>
+                <View style={styles.totLine}>
+                  <Text style={styles.totLabel}>Retail Subtotal</Text>
+                  <Text style={styles.totStrike}>{formatMoney(summary.msrpTotal)}</Text>
+                </View>
+                <View style={styles.totLine}>
+                  <Text style={styles.totLabel}>Est. Dealer Savings</Text>
+                  <Text style={styles.totGreen}>−{formatMoney(summary.savings)}</Text>
+                </View>
+                <View style={[styles.totLine, styles.totFinal]}>
+                  <Text style={styles.totFinalLabel}>Est. Dealer Net</Text>
+                  <Text style={styles.totFinalVal}>{formatMoney(summary.dealerTotal)}</Text>
+                </View>
+              </View>
+
+              <View style={styles.actionBtns}>
+                <Pressable
+                  onPress={openInvoiceModal}
+                  style={({ pressed }) => [styles.qbBtn, pressed && styles.pressed]}
+                >
+                  <Ionicons name="mail-outline" size={16} color={COLORS.white} />
+                  <Text style={styles.actionBtnText}>Email for Invoice</Text>
+                </Pressable>
+                <Pressable
+                  onPress={handleAddOrderToCart}
+                  disabled={cartBusy}
+                  style={({ pressed }) => [styles.payCardBtn, pressed && styles.pressed]}
+                >
+                  {cartBusy ? (
+                    <ActivityIndicator size="small" color={COLORS.white} />
+                  ) : (
+                    <Ionicons name="cart-outline" size={16} color={COLORS.white} />
+                  )}
+                  <Text style={styles.actionBtnText}>Cart at Retail</Text>
+                </Pressable>
+              </View>
+              <Text style={styles.emptySheet}>
+                Email for Invoice gets you dealer pricing on an invoice from the shop. Cart at
+                Retail checks out now at retail prices.
+              </Text>
+            </>
+          )}
         </View>
-
-        {dealerQuickOrder.length === 0 ? (
-          <Text style={styles.emptySheet}>
-            Scan or look up parts above to build a wholesale PO bench sheet.
-          </Text>
-        ) : (
-          <>
-            <View style={styles.sheetItems}>
-              {dealerQuickOrder.map((item) => {
-                const calc = computeDealerNet(item.msrp, item.tags);
-                return (
-                  <View key={item.variantId} style={styles.sheetRow}>
-                    <View style={{ flex: 1, minWidth: 0 }}>
-                      <Text style={styles.sheetItemTitle} numberOfLines={1}>
-                        {item.title}
-                      </Text>
-                      <Text style={styles.sheetItemSub}>
-                        {item.sku || item.handle} · Net {formatMoney(calc.dealerPrice)} ea
-                      </Text>
-                    </View>
-                    <View style={styles.qtyBox}>
-                      <Pressable
-                        onPress={() => updateDealerQuickQty(item.variantId, -1)}
-                        hitSlop={4}
-                        style={styles.qtyBtn}
-                      >
-                        <Text style={styles.qtyBtnText}>−</Text>
-                      </Pressable>
-                      <Text style={styles.qtyVal}>{item.quantity}</Text>
-                      <Pressable
-                        onPress={() => updateDealerQuickQty(item.variantId, 1)}
-                        hitSlop={4}
-                        style={styles.qtyBtn}
-                      >
-                        <Text style={styles.qtyBtnText}>+</Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                );
-              })}
-            </View>
-
-            <View style={styles.totalsBox}>
-              <View style={styles.totLine}>
-                <Text style={styles.totLabel}>Retail MSRP Subtotal</Text>
-                <Text style={styles.totStrike}>{formatMoney(summary.msrpTotal)}</Text>
-              </View>
-              <View style={styles.totLine}>
-                <Text style={styles.totLabel}>Dealer Net Savings</Text>
-                <Text style={styles.totGreen}>−{formatMoney(summary.savings)}</Text>
-              </View>
-              <View style={[styles.totLine, styles.totFinal]}>
-                <Text style={styles.totFinalLabel}>Dealer Net Total</Text>
-                <Text style={styles.totFinalVal}>{formatMoney(summary.dealerTotal)}</Text>
-              </View>
-            </View>
-
-            <View style={styles.actionBtns}>
-              <Pressable
-                onPress={handlePayCard}
-                disabled={cartBusy}
-                style={({ pressed }) => [styles.payCardBtn, pressed && styles.pressed]}
-              >
-                {cartBusy ? (
-                  <ActivityIndicator size="small" color={COLORS.white} />
-                ) : (
-                  <Ionicons name="card-outline" size={16} color={COLORS.white} />
-                )}
-                <Text style={styles.actionBtnText}>Pay Card</Text>
-              </Pressable>
-
-              <Pressable
-                onPress={() => {
-                  setQbSentMessage(null);
-                  setQbModalVisible(true);
-                }}
-                style={({ pressed }) => [styles.qbBtn, pressed && styles.pressed]}
-              >
-                <Ionicons name="document-text-outline" size={16} color={COLORS.white} />
-                <Text style={styles.actionBtnText}>QuickBooks PO</Text>
-              </Pressable>
-            </View>
-          </>
-        )}
-      </View>
+      ) : null}
 
       <Modal
-        visible={qbModalVisible}
+        visible={invoiceModalVisible}
         transparent
         animationType={Platform.OS === 'web' ? 'none' : 'fade'}
-        onRequestClose={() => setQbModalVisible(false)}
+        onRequestClose={() => setInvoiceModalVisible(false)}
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>QuickBooks Dealer Net Invoice Request</Text>
+            <Text style={styles.modalTitle}>Request a Dealer Invoice</Text>
             <Text style={styles.modalSub}>
-              Shop: {dealerShopName.trim() || 'Authorized Marine Dealer'} · PO #{dealerPoNumber.trim() || 'TBD'}{'\n'}
-              Billing Email: {dealerEmail.trim() || 'billing@dealershop.com'}
+              Shop: {dealerShopName.trim() || 'not set'}
+              {dealerPoNumber.trim() ? ` · PO #${dealerPoNumber.trim()}` : ''}
+              {'\n'}Billing email: {dealerEmail.trim() || 'not set'}
             </Text>
 
             <View style={styles.qbSummaryBox}>
@@ -416,32 +461,34 @@ export function DealerWorkbenchPanel({
                 );
               })}
               <Text style={styles.qbTotal}>
-                Estimated Net Invoice: {formatMoney(summary.dealerTotal)}
+                Estimated dealer net: {formatMoney(summary.dealerTotal)}
               </Text>
             </View>
 
-            {qbSentMessage ? (
+            {invoiceError ? <Text style={styles.statusMsg}>{invoiceError}</Text> : null}
+
+            {invoiceHandOff ? (
               <View style={styles.qbDoneBox}>
-                <Ionicons name="checkmark-circle" size={18} color={COLORS.green} />
-                <Text style={styles.qbDoneText}>{qbSentMessage}</Text>
+                <Ionicons
+                  name={invoiceHandOff === 'failed' ? 'alert-circle' : 'mail-open-outline'}
+                  size={18}
+                  color={invoiceHandOff === 'failed' ? COLORS.amberDark : COLORS.navy}
+                />
+                <Text style={styles.qbDoneText}>
+                  {handOffMessage(invoiceHandOff)} The shop replies to {dealerEmail.trim()} with
+                  your invoice.
+                </Text>
               </View>
             ) : (
               <Pressable
-                onPress={() =>
-                  setQbSentMessage(
-                    `Invoice request queued for ${dealerShopName.trim() || 'Authorized Marine Dealer'} (${SHOP_CONFIG.supportEmail}). Dustin will dispatch QuickBooks payment link to ${dealerEmail.trim() || 'billing@dealershop.com'}.`
-                  )
-                }
+                onPress={handleEmailInvoiceRequest}
                 style={({ pressed }) => [styles.confirmQbBtn, pressed && styles.pressed]}
               >
-                <Text style={styles.confirmQbText}>Submit QuickBooks PO Request</Text>
+                <Text style={styles.confirmQbText}>Email Order to {SHOP_CONFIG.supportEmail}</Text>
               </Pressable>
             )}
 
-            <Pressable
-              onPress={() => setQbModalVisible(false)}
-              style={styles.closeModalBtn}
-            >
+            <Pressable onPress={() => setInvoiceModalVisible(false)} style={styles.closeModalBtn}>
               <Text style={styles.closeModalText}>Done</Text>
             </Pressable>
           </View>
@@ -587,32 +634,6 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bold,
     fontSize: 13,
     fontWeight: '800',
-  },
-  sampleLabel: {
-    color: COLORS.muted,
-    fontFamily: FONTS.bold,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  sampleRow: {
-    gap: 8,
-  },
-  sampleChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: COLORS.blueSoft,
-    borderWidth: 1,
-    borderColor: '#C5D5F3',
-    borderRadius: RADIUS.sm,
-    paddingHorizontal: 10,
-    minHeight: 36,
-  },
-  sampleChipText: {
-    color: COLORS.navy,
-    fontFamily: FONTS.monoBold,
-    fontSize: 11,
-    fontWeight: '700',
   },
   statusMsg: {
     color: COLORS.amberDark,
