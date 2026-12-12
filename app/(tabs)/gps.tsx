@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Alert,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -14,7 +16,7 @@ import * as Haptics from 'expo-haptics';
 import Svg, { Circle, Line, Polyline, Text as SvgText } from 'react-native-svg';
 import { COCKPIT, COLORS, FONTS, RADIUS } from '../../src/theme/tokens';
 import { CommandHeader } from '../../src/components/CommandHeader';
-import { GpsRunRecord, useAppState } from '../../src/context/AppStateContext';
+import { GpsRunRecord, skiLabel, useAppState } from '../../src/context/AppStateContext';
 import {
   formatDuration,
   gpsSignalQuality,
@@ -23,6 +25,7 @@ import {
 } from '../../src/lib/gpsTelemetry';
 import {
   getLiveGpsSession,
+  getLocationPermissionState,
   hydrateGpsSession,
   startLiveGpsRecording,
   startSimulatedWaterPull,
@@ -191,6 +194,7 @@ function SpeedCurveSvg({ samples, durationSec }: { samples: number[]; durationSe
 
 export default function GpsTabScreen() {
   const {
+    skis,
     activeSki,
     activePlatform,
     gpsRuns,
@@ -200,7 +204,7 @@ export default function GpsTabScreen() {
   } = useAppState();
 
   const [session, setSession] = useState<LiveGpsSession>(() => getLiveGpsSession());
-  const [wantBackground, setWantBackground] = useState(true);
+  const [keepRecordingWhenLocked, setKeepRecordingWhenLocked] = useState(true);
   const [chartTab, setChartTab] = useState<'speed' | 'track'>('speed');
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [elapsedSec, setElapsedSec] = useState(0);
@@ -223,6 +227,10 @@ export default function GpsTabScreen() {
 
   useEffect(() => {
     let alive = true;
+    if (!activePlatform) {
+      setUpgradeMap({});
+      return;
+    }
     const handles = activePlatform.upgradeHandles.map((u) => u.handle);
     fetchProductsByHandles(handles)
       .then((res) => {
@@ -236,12 +244,9 @@ export default function GpsTabScreen() {
 
   const signal = useMemo(() => gpsSignalQuality(session.lastAccuracyM), [session.lastAccuracyM]);
   const latestRun = gpsRuns[0];
-  const displayPeak = session.active
-    ? session.peakMph
-    : latestRun?.peakMph ?? activePlatform.stage1TargetMph;
-  const displaySamples = session.active
-    ? session.samples
-    : latestRun?.samples ?? [10, 29, 49, 63, 71, 74.8, 75.2];
+  // Only real numbers are shown: the live session, or the last saved run. Never a target.
+  const displayPeak: number | null = session.active ? session.peakMph : latestRun?.peakMph ?? null;
+  const displaySamples = session.active ? session.samples : latestRun?.samples ?? [];
   const displayTrack = session.active ? session.track : latestRun?.track ?? [];
   const displayZ60 = session.active ? session.zeroTo60Sec : latestRun?.zeroTo60Sec ?? null;
   const displayZ75 = session.active ? session.zeroTo75Sec : latestRun?.zeroTo75Sec ?? null;
@@ -255,53 +260,84 @@ export default function GpsTabScreen() {
     }
   };
 
+  const runSkiName = skiLabel(activeSki) || 'Ski not set';
+
+  const beginRecording = async () => {
+    const res = await startLiveGpsRecording({
+      skiId: activeSki?.id ?? '',
+      skiName: runSkiName,
+      keepRecordingWhenLocked,
+    });
+    setStatusMessage(res.message);
+    if (!res.ok && res.needsSettings && Platform.OS !== 'web') {
+      Alert.alert('Location is off', res.message, [
+        { text: 'Not Now', style: 'cancel' },
+        { text: 'Open Settings', onPress: () => Linking.openSettings().catch(() => {}) },
+      ]);
+    } else if (!res.ok) {
+      showToast(res.message, 'error');
+    }
+  };
+
   const handleStartGps = async () => {
     hapticTap();
     setStatusMessage(null);
-    const res = await startLiveGpsRecording({
-      skiId: activeSki.id,
-      skiName: activeSki.nickname,
-      wantBackground,
-    });
-    setStatusMessage(res.message);
-    if (!res.ok) showToast(res.message);
+    // Explain why before the system asks, the first time only (native).
+    if (Platform.OS !== 'web' && (await getLocationPermissionState()) === 'undetermined') {
+      Alert.alert(
+        'Measure your speed with GPS',
+        "Dean Strong uses your phone's location only while you record a run, to measure speed and splits and draw your track. Runs are saved on this phone.",
+        [
+          { text: 'Not Now', style: 'cancel' },
+          { text: 'Continue', onPress: () => beginRecording() },
+        ]
+      );
+      return;
+    }
+    await beginRecording();
   };
 
   const handleStartDemo = async () => {
     hapticTap();
     setStatusMessage(null);
     const res = await startSimulatedWaterPull({
-      skiId: activeSki.id,
-      skiName: activeSki.nickname,
-      targetPeakMph: activePlatform.stage1TargetMph + 3,
+      skiId: activeSki?.id ?? '',
+      skiName: runSkiName,
+      targetPeakMph: activePlatform ? activePlatform.stage1TargetMph + 3 : 75,
     });
     setStatusMessage(res.message);
   };
 
   const handleStopAndSave = async (shouldSave: boolean) => {
     hapticTap();
+    const wasDemo = session.mode === 'demo';
     const completed = await stopAndFinalizeGpsRecording(shouldSave);
     setElapsedSec(0);
-    if (completed) {
+    if (completed && (wasDemo || !completed.verifiedGps)) {
+      setStatusMessage(
+        `Demo finished: ${completed.peakMph.toFixed(1)} MPH simulated peak. Demo runs aren't saved.`
+      );
+    } else if (completed) {
       saveGpsRun(completed);
-      const msg = `Saved ${completed.peakMph.toFixed(1)} MPH pull to ${completed.skiName}.`;
+      const msg = `Saved ${completed.peakMph.toFixed(1)} MPH run (${completed.skiName}).`;
       setStatusMessage(msg);
       showToast(msg);
     } else if (shouldSave) {
-      setStatusMessage('Run too short to save (need at least 3 GPS samples above 5 MPH).');
+      setStatusMessage('Run too short to save (needs at least 3 GPS readings and 5 MPH).');
     } else {
       setStatusMessage('Recording discarded.');
     }
   };
 
-  const openSpeedCard = (run?: GpsRunRecord) => {
+  const openSpeedCard = (run: GpsRunRecord) => {
+    if (run.verifiedGps !== true) return;
     setStudioRun({
-      peakMph: run ? run.peakMph : Number(displayPeak.toFixed(1)),
-      zeroTo60Sec: run ? run.zeroTo60Sec : displayZ60,
-      zeroTo75Sec: run ? run.zeroTo75Sec : displayZ75,
-      distanceMiles: run ? run.distanceMiles : Number(displayDist.toFixed(2)),
-      skiName: run ? run.skiName : activeSki.nickname,
-      timestamp: run ? run.timestamp : 'Live Telemetry',
+      peakMph: run.peakMph,
+      zeroTo60Sec: run.zeroTo60Sec,
+      zeroTo75Sec: run.zeroTo75Sec,
+      distanceMiles: run.distanceMiles,
+      skiName: skiLabel(skis.find((s) => s.id === run.skiId)) || run.skiName,
+      timestamp: run.timestamp,
     });
   };
 
@@ -324,13 +360,13 @@ export default function GpsTabScreen() {
             <Ionicons name="water" size={18} color="#60A5FA" />
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={styles.skiBarLbl} numberOfLines={1}>
-                {activeSki.year} {activeSki.nickname}
+                {activeSki ? skiLabel(activeSki) : 'No ski selected'}
               </Text>
               <Text style={styles.skiBarSub} numberOfLines={1}>
-                {activePlatform.name} · Target {activePlatform.stage1TargetMph} MPH
+                {activePlatform ? activePlatform.name : 'Add your ski so runs are saved to it'}
               </Text>
             </View>
-            <Text style={styles.skiBarChange}>Switch Ski →</Text>
+            <Text style={styles.skiBarChange}>{activeSki ? 'Switch Ski →' : 'Add Ski →'}</Text>
           </Pressable>
 
           {/* Telemetry Cockpit */}
@@ -362,9 +398,9 @@ export default function GpsTabScreen() {
                     ? session.paused
                       ? 'PAUSED'
                       : session.mode === 'demo'
-                      ? 'SIMULATING PULL'
-                      : 'RECORDING LIVE'
-                    : 'READY ON WATER'}
+                      ? 'DEMO · SIMULATED'
+                      : 'RECORDING'
+                    : 'READY'}
                 </Text>
               </View>
 
@@ -383,7 +419,11 @@ export default function GpsTabScreen() {
                   }
                 />
                 <Text style={styles.statusPillText}>
-                  {session.active ? signal.label : 'Offline GPS Ready'}
+                  {session.active
+                    ? session.mode === 'demo'
+                      ? 'No GPS in demo'
+                      : signal.label
+                    : 'GPS off until you start'}
                 </Text>
               </View>
             </View>
@@ -394,22 +434,26 @@ export default function GpsTabScreen() {
                   {(session.active ? session.currentMph : 0).toFixed(1)}
                 </Text>
                 <Text style={styles.speedUnit}>
-                  {session.active ? 'LIVE GPS MPH' : 'READY · LIVE MPH'}
+                  {session.active ? (session.mode === 'demo' ? 'DEMO MPH' : 'LIVE GPS MPH') : 'LIVE MPH'}
                 </Text>
               </View>
               <View style={styles.peakCol}>
                 <Text style={styles.peakLabel}>
-                  {session.active ? 'SESSION PEAK' : 'LAST PEAK'}
+                  {session.active ? 'SESSION PEAK' : 'LAST RUN PEAK'}
                 </Text>
-                <Text style={styles.peakValue}>{displayPeak.toFixed(1)}</Text>
+                <Text style={styles.peakValue}>
+                  {displayPeak !== null ? displayPeak.toFixed(1) : '—'}
+                </Text>
                 <Text style={styles.peakSub}>
                   {session.active
                     ? session.launchStartMs !== null
-                      ? 'Launch clock active'
+                      ? 'Launch clock running'
                       : session.launchArmed
-                      ? 'Auto-launch armed'
-                      : 'Slow <3.5 to re-arm'
-                    : `Target ${activePlatform.stage1TargetMph} MPH`}
+                      ? 'Ready for a standing start'
+                      : 'Come to a stop to time 0–60'
+                    : latestRun
+                    ? latestRun.timestamp
+                    : 'No runs yet'}
                 </Text>
               </View>
             </View>
@@ -474,15 +518,19 @@ export default function GpsTabScreen() {
               <View style={{ flex: 1, paddingRight: 10 }}>
                 <View style={styles.bgTitleRow}>
                   <Ionicons name="lock-closed" size={14} color={COCKPIT.green} />
-                  <Text style={styles.bgTitle}>Lock-Screen / Glovebox Mode</Text>
+                  <Text style={styles.bgTitle}>Keep Recording When Locked</Text>
                 </View>
                 <Text style={styles.bgSub}>
-                  Offline water logging while locked in waterproof pouch
+                  {Platform.OS === 'ios'
+                    ? 'Keeps recording with the screen off. iOS shows a blue location indicator while it records.'
+                    : Platform.OS === 'android'
+                    ? 'Keeps recording with the screen off. Android shows a notification while it records.'
+                    : 'Phones only. In a browser, keep this tab open while recording.'}
                 </Text>
               </View>
               <Switch
-                value={wantBackground}
-                onValueChange={setWantBackground}
+                value={keepRecordingWhenLocked}
+                onValueChange={setKeepRecordingWhenLocked}
                 disabled={session.active}
                 trackColor={{ false: COCKPIT.border, true: COCKPIT.green }}
                 thumbColor={COLORS.white}
@@ -509,16 +557,10 @@ export default function GpsTabScreen() {
                   <Pressable
                     onPress={handleStartDemo}
                     style={({ pressed }) => [styles.simBtn, pressed && { opacity: 0.85 }]}
+                    accessibilityHint="Plays a simulated run. Demo runs are not saved."
                   >
                     <Ionicons name="flash-outline" size={15} color={COCKPIT.ink} />
-                    <Text style={styles.simBtnText}>Simulate Water Pull</Text>
-                  </Pressable>
-                  <Pressable
-                    onPress={() => openSpeedCard()}
-                    style={({ pressed }) => [styles.cardBtn, pressed && { opacity: 0.85 }]}
-                  >
-                    <Ionicons name="share-social-outline" size={15} color={COLORS.white} />
-                    <Text style={styles.cardBtnText}>Make Speed Card</Text>
+                    <Text style={styles.simBtnText}>Try a Demo Run</Text>
                   </Pressable>
                 </View>
               </View>
@@ -541,7 +583,9 @@ export default function GpsTabScreen() {
                     style={({ pressed }) => [styles.stopSaveBtn, pressed && { opacity: 0.88 }]}
                   >
                     <Ionicons name="checkmark-circle" size={17} color="#052E16" />
-                    <Text style={styles.stopSaveText}>Stop &amp; Save Run</Text>
+                    <Text style={styles.stopSaveText}>
+                      {session.mode === 'demo' ? 'End Demo' : 'Stop & Save Run'}
+                    </Text>
                   </Pressable>
                 </View>
                 <Pressable onPress={() => handleStopAndSave(false)} style={styles.discardBtn}>
@@ -558,7 +602,7 @@ export default function GpsTabScreen() {
           <View style={styles.section}>
             <View style={styles.sectionHead}>
               <Text style={styles.sectionTitle}>Saved GPS Runs ({gpsRuns.length})</Text>
-              <Text style={styles.sectionSub}>Create graphic to share on Instagram / Facebook / Club</Text>
+              <Text style={styles.sectionSub}>Saved on this phone. Make a Speed Card to share a run.</Text>
             </View>
 
             {gpsRuns.length === 0 ? (
@@ -566,7 +610,7 @@ export default function GpsTabScreen() {
                 <Ionicons name="speedometer-outline" size={26} color={COLORS.muted} />
                 <Text style={styles.emptyTitle}>No runs saved yet</Text>
                 <Text style={styles.emptySub}>
-                  Tap Start GPS Recording on the water — or Simulate Water Pull to test indoors.
+                  Tap Start GPS Recording on the water. Try a Demo Run to see how it works first.
                 </Text>
               </View>
             ) : (
@@ -582,12 +626,16 @@ export default function GpsTabScreen() {
                         <Text style={styles.runSki} numberOfLines={1}>
                           {run.skiName}
                         </Text>
-                        {run.verifiedGps !== false ? (
+                        {run.verifiedGps === true ? (
                           <View style={styles.verifiedPill}>
-                            <Ionicons name="shield-checkmark" size={11} color={COLORS.green} />
+                            <Ionicons name="navigate" size={11} color={COLORS.green} />
                             <Text style={styles.verifiedText}>GPS</Text>
                           </View>
-                        ) : null}
+                        ) : (
+                          <View style={[styles.verifiedPill, styles.demoPill]}>
+                            <Text style={[styles.verifiedText, styles.demoText]}>SIMULATED</Text>
+                          </View>
+                        )}
                       </View>
                       <Text style={styles.runMeta}>
                         {run.timestamp} · {run.distanceMiles.toFixed(2)} mi
@@ -604,10 +652,14 @@ export default function GpsTabScreen() {
                   </View>
 
                   <View style={styles.runActions}>
-                    <Pressable onPress={() => openSpeedCard(run)} style={styles.runShareBtn}>
-                      <Ionicons name="image-outline" size={15} color={COLORS.white} />
-                      <Text style={styles.runShareText}>Create Speed Card</Text>
-                    </Pressable>
+                    {run.verifiedGps === true ? (
+                      <Pressable onPress={() => openSpeedCard(run)} style={styles.runShareBtn}>
+                        <Ionicons name="image-outline" size={15} color={COLORS.white} />
+                        <Text style={styles.runShareText}>Create Speed Card</Text>
+                      </Pressable>
+                    ) : (
+                      <Text style={styles.runDemoNote}>Simulated runs can't be shared.</Text>
+                    )}
                     <Pressable
                       onPress={() => deleteGpsRun(run.id)}
                       style={styles.runDeleteBtn}
@@ -622,18 +674,22 @@ export default function GpsTabScreen() {
             )}
           </View>
 
-          {/* Next-Stage Upgrades for Active Ski */}
-          <View style={styles.section}>
-            <View style={styles.sectionHead}>
-              <Text style={styles.sectionTitle}>Add +3 to +10 MPH to {activeSki.nickname}</Text>
-              <Text style={styles.sectionSub}>Exact fit for {activePlatform.name}</Text>
+          {/* Popular upgrades for the active ski's platform */}
+          {activePlatform ? (
+            <View style={styles.section}>
+              <View style={styles.sectionHead}>
+                <Text style={styles.sectionTitle}>Popular Upgrades for {activePlatform.shortName}</Text>
+                <Text style={styles.sectionSub}>
+                  Dean Strong&apos;s picks for {activePlatform.name}. Gains are typical, not guaranteed.
+                </Text>
+              </View>
+              {activePlatform.upgradeHandles.map((u) => {
+                const prod = upgradeMap[u.handle];
+                if (!prod) return null;
+                return <PartCard key={prod.handle} product={prod} highlightGain={u.gainLabel} />;
+              })}
             </View>
-            {activePlatform.upgradeHandles.map((u) => {
-              const prod = upgradeMap[u.handle];
-              if (!prod) return null;
-              return <PartCard key={prod.handle} product={prod} highlightGain={u.gainLabel} />;
-            })}
-          </View>
+          ) : null}
         </View>
       </ScrollView>
 
@@ -650,6 +706,19 @@ export default function GpsTabScreen() {
 }
 
 const styles = StyleSheet.create({
+  demoPill: {
+    backgroundColor: '#FEF3C7',
+    borderColor: COLORS.amber,
+  },
+  demoText: {
+    color: COLORS.amberDark,
+  },
+  runDemoNote: {
+    flex: 1,
+    color: COLORS.muted,
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+  },
   safe: { flex: 1, backgroundColor: COLORS.carbon },
   scroll: { flex: 1, backgroundColor: COLORS.bg },
   content: { paddingBottom: 0 },

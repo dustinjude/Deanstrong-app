@@ -87,7 +87,7 @@ export function CommandHeader({
       {displayPromo ? (
         <View style={styles.promoBar}>
           <Text style={styles.promoText} numberOfLines={1}>
-            10% OFF CODE
+            10% OFF SELECT PARTS
           </Text>
           <View style={styles.voltPill}>
             <Text style={styles.voltText}>STRONG10</Text>
@@ -212,7 +212,7 @@ export function CommandHeader({
                 onChangeText={handleQueryChange}
                 onSubmitEditing={handleSearchTrigger}
                 returnKeyType="search"
-                placeholder="Search 808 parts, SKU, brand, or ski..."
+                placeholder="Search parts, SKU, brand, or ski..."
                 placeholderTextColor={dark ? '#94A3B8' : COLORS.muted}
                 style={[styles.searchInput, dark && styles.searchInputDark]}
               />

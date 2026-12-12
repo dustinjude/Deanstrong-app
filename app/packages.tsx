@@ -72,7 +72,7 @@ export default function PackagesHubScreen() {
     }
     setAddingHandle(kit.handle);
     try {
-      await addProductToCart(prod, prod.primaryVariantId, 1, 'ship');
+      await addProductToCart(prod, prod.primaryVariantId, 1);
     } finally {
       setAddingHandle(null);
     }

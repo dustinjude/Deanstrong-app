@@ -18,6 +18,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { COCKPIT, COLORS, FONTS, RADIUS } from '../theme/tokens';
 import { BRAND_IMAGES } from '../lib/storeCatalog';
 import { useAppState } from '../context/AppStateContext';
+import { FEATURES } from '../config/features';
 
 export interface SpeedCardRunInput {
   peakMph: number;
@@ -55,20 +56,23 @@ export function SpeedCardStudioModal({
   const [customPhotoUri, setCustomPhotoUri] = useState<string | null>(null);
   const [setupLine, setSetupLine] = useState('');
   const [locationLine, setLocationLine] = useState(riderProfile.homeLake);
-  const [ecuCodeText, setEcuCodeText] = useState(activeEcuCode || '4821');
+  const [ecuCodeText, setEcuCodeText] = useState(activeEcuCode || '');
   const [showSplits, setShowSplits] = useState(true);
   const [shareNote, setShareNote] = useState<string | null>(null);
 
   useEffect(() => {
     if (visible) {
-      setSetupLine(activeSki.mods.join(' · ') || `${activeSki.ecuStage} · Verified Setup`);
-      setLocationLine(riderProfile.homeLake || 'Winter Park, FL');
-      setEcuCodeText(activeEcuCode || '4821');
+      setSetupLine(activeSki ? activeSki.mods.join(' · ') || activeSki.ecuStage : '');
+      setLocationLine(riderProfile.homeLake);
+      setEcuCodeText(activeEcuCode || '');
       setShareNote(null);
     }
   }, [visible, activeSki, activeEcuCode, riderProfile.homeLake]);
 
   const activeBackdrop = BACKDROPS.find((b) => b.key === bannerKey) || BACKDROPS[0];
+  const skiText = run.skiName && run.skiName !== 'Ski not set' ? run.skiName : '';
+  const setupText = setupLine.trim();
+  const locationText = locationLine.trim();
 
   const handlePickPhoto = async () => {
     try {
@@ -92,7 +96,15 @@ export function SpeedCardStudioModal({
       showSplits && run.zeroTo60Sec !== null
         ? ` | 0–60: ${run.zeroTo60Sec}s${run.zeroTo75Sec ? ` | 0–75: ${run.zeroTo75Sec}s` : ''}`
         : '';
-    return `${run.peakMph.toFixed(1)} MPH VERIFIED GPS on my ${activeSki.year} ${run.skiName}.${splits}\nSetup: ${setupLine}${ecuCodeText ? ` (Dean Strong ECU #${ecuCodeText})` : ''}\nLocation: ${locationLine}\nBuilt with @deanstrong.cc #DeanStrong #WatercraftPerformance #GPSVerified`;
+    const ecu = ecuCodeText ? `Dean Strong ECU #${ecuCodeText}` : '';
+    return [
+      `${run.peakMph.toFixed(1)} MPH top speed${skiText ? ` on my ${skiText}` : ''}, recorded with phone GPS.${splits}`,
+      setupText ? `Setup: ${setupText}${ecu ? ` (${ecu})` : ''}` : ecu,
+      locationText ? `Location: ${locationText}` : '',
+      'deanstrong.cc #DeanStrong #WatercraftPerformance',
+    ]
+      .filter(Boolean)
+      .join('\n');
   };
 
   const renderWebCanvasDataUrl = async (): Promise<string | null> => {
@@ -154,7 +166,7 @@ export function SpeedCardStudioModal({
       ctx.fillRect(64, 62, 370, 48);
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '900 24px system-ui, -apple-system, sans-serif';
-      ctx.fillText('DEAN STRONG · GPS VERIFIED', 84, 94);
+      ctx.fillText('DEAN STRONG · GPS-RECORDED', 84, 94);
 
       if (ecuCodeText.trim()) {
         ctx.fillStyle = '#F6F8C8';
@@ -188,20 +200,21 @@ export function SpeedCardStudioModal({
         ctx.fillText(run.zeroTo60Sec !== null ? `${run.zeroTo60Sec}s` : '—', 86, 1062);
         ctx.fillText(run.zeroTo75Sec !== null ? `${run.zeroTo75Sec}s` : '—', 396, 1062);
         ctx.font = '800 24px system-ui, sans-serif';
-        ctx.fillText((locationLine || 'Winter Park, FL').slice(0, 22), 706, 1060);
+        ctx.fillText((locationText || '—').slice(0, 22), 706, 1060);
       }
 
       // Hull & Setup block
       ctx.fillStyle = '#F6F8C8';
       ctx.font = '900 30px system-ui, sans-serif';
-      ctx.fillText(`${activeSki.year} ${run.skiName}`.toUpperCase(), 64, 1142);
+      if (skiText) ctx.fillText(skiText.toUpperCase(), 64, 1142);
 
       ctx.fillStyle = '#E2E8F0';
       ctx.font = '600 26px system-ui, sans-serif';
-      const setupClean = setupLine.trim() || 'Dean Strong Performance Setup';
-      ctx.fillText(setupClean.slice(0, 62), 64, 1188);
-      if (setupClean.length > 62) {
-        ctx.fillText(setupClean.slice(62, 124), 64, 1224);
+      if (setupText) {
+        ctx.fillText(setupText.slice(0, 62), 64, 1188);
+        if (setupText.length > 62) {
+          ctx.fillText(setupText.slice(62, 124), 64, 1224);
+        }
       }
 
       // Footer watermark
@@ -209,7 +222,11 @@ export function SpeedCardStudioModal({
       ctx.fillRect(64, 1260, 952, 2);
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '800 24px system-ui, sans-serif';
-      ctx.fillText(`${riderProfile.handle}  ·  DEANSTRONG.CC`, 64, 1304);
+      ctx.fillText(
+        riderProfile.handle ? `${riderProfile.handle}  ·  DEANSTRONG.CC` : 'DEANSTRONG.CC',
+        64,
+        1304
+      );
       ctx.fillStyle = '#94A3B8';
       ctx.font = '700 22px system-ui, sans-serif';
       ctx.fillText('WINTER PARK, FL · 8× WORLD TITLES', 595, 1304);
@@ -235,10 +252,10 @@ export function SpeedCardStudioModal({
         return;
       }
     }
-    await handleShareSocial('Instagram / Facebook');
+    await handleShareSocial();
   };
 
-  const handleShareSocial = async (platformLabel: string) => {
+  const handleShareSocial = async () => {
     const caption = buildCaption();
     try {
       if (Platform.OS === 'web') {
@@ -254,28 +271,28 @@ export function SpeedCardStudioModal({
           });
           if (nav.canShare && nav.canShare({ files: [file] })) {
             await nav.share({
-              title: `${run.peakMph.toFixed(1)} MPH · Dean Strong Verified`,
+              title: `${run.peakMph.toFixed(1)} MPH · Dean Strong GPS Speed Card`,
               text: caption,
               files: [file],
             });
-            setShareNote(`Opened ${platformLabel} share sheet with PNG graphic & caption.`);
+            setShareNote('Opened the share sheet with the image and caption.');
             return;
           }
         }
-        setShareNote(
-          `${platformLabel} caption copied! Tap "Save PNG Graphic" below to post to ${platformLabel}.`
-        );
-        showToast(`Copied ${platformLabel} Speed Brag caption`);
+        setShareNote('Caption copied. Tap "Save PNG" to download the image.');
+        showToast('Caption copied');
         return;
       }
 
-      await Share.share({
-        title: `${run.peakMph.toFixed(1)} MPH · Dean Strong Verified`,
+      const res = await Share.share({
+        title: `${run.peakMph.toFixed(1)} MPH · Dean Strong GPS Speed Card`,
         message: caption,
       });
-      setShareNote(`Shared ${run.peakMph.toFixed(1)} MPH speed card to ${platformLabel}.`);
+      if (res.action !== Share.dismissedAction) {
+        setShareNote('Caption shared. Screenshot the card above to post the image with it.');
+      }
     } catch {
-      setShareNote(`Ready to share to ${platformLabel} — copy caption or save graphic.`);
+      setShareNote("Couldn't open sharing. Screenshot the card above to post it.");
     }
   };
 
@@ -284,17 +301,17 @@ export function SpeedCardStudioModal({
       authorName: riderProfile.displayName,
       authorHandle: riderProfile.handle,
       authorBadge: riderProfile.badge,
-      homeLake: locationLine.trim() || riderProfile.homeLake,
-      skiModel: `${activeSki.year} ${run.skiName}`,
+      homeLake: locationText || riderProfile.homeLake,
+      skiModel: skiText,
       category: 'Speed Brag',
-      caption: `Logged ${run.peakMph.toFixed(1)} MPH verified GPS! Setup: ${setupLine.trim() || activeSki.ecuStage}${ecuCodeText ? ` · ECU #${ecuCodeText}` : ''}`,
+      caption: `Logged ${run.peakMph.toFixed(1)} MPH by phone GPS.${setupText ? ` Setup: ${setupText}` : ''}${ecuCodeText ? ` · ECU #${ecuCodeText}` : ''}`,
       photoUri: customPhotoUri || undefined,
       bannerKey,
       mediaType: 'speed-card',
       gpsBadge: {
         peakMph: run.peakMph,
         zeroTo60Sec: run.zeroTo60Sec,
-        setupSummary: setupLine.trim() || activeSki.ecuStage,
+        setupSummary: setupText,
         ecuCode: ecuCodeText.trim() || undefined,
       },
     });
@@ -339,7 +356,7 @@ export function SpeedCardStudioModal({
                 <View style={styles.graphicTopRow}>
                   <View style={styles.brandChip}>
                     <Ionicons name="speedometer" size={12} color={COLORS.white} />
-                    <Text style={styles.brandChipText}>DEAN STRONG · GPS VERIFIED</Text>
+                    <Text style={styles.brandChipText}>DEAN STRONG · GPS-RECORDED</Text>
                   </View>
                   {ecuCodeText.trim() ? (
                     <View style={styles.ecuChip}>
@@ -374,21 +391,27 @@ export function SpeedCardStudioModal({
                       <View style={[styles.splitPill, { flex: 1.7 }]}>
                         <Text style={styles.splitLbl}>LOCATION</Text>
                         <Text style={styles.splitVal} numberOfLines={1} ellipsizeMode="tail">
-                          {locationLine || 'Winter Park, FL'}
+                          {locationText || '—'}
                         </Text>
                       </View>
                     </View>
                   ) : null}
 
-                  <Text style={styles.graphicSki} numberOfLines={1}>
-                    {activeSki.year} {run.skiName}
-                  </Text>
-                  <Text style={styles.graphicSetup} numberOfLines={2}>
-                    {setupLine || 'Dean Strong Verified Performance Setup'}
-                  </Text>
+                  {skiText ? (
+                    <Text style={styles.graphicSki} numberOfLines={1}>
+                      {skiText}
+                    </Text>
+                  ) : null}
+                  {setupText ? (
+                    <Text style={styles.graphicSetup} numberOfLines={2}>
+                      {setupText}
+                    </Text>
+                  ) : null}
 
                   <View style={styles.graphicFooter}>
-                    <Text style={styles.graphicHandle}>{riderProfile.handle} · deanstrong.cc</Text>
+                    <Text style={styles.graphicHandle}>
+                      {riderProfile.handle ? `${riderProfile.handle} · deanstrong.cc` : 'deanstrong.cc'}
+                    </Text>
                     <Text style={styles.graphicChamps}>8× WORLD TITLES</Text>
                   </View>
                 </View>
@@ -462,7 +485,7 @@ export function SpeedCardStudioModal({
                   <TextInput
                     value={ecuCodeText}
                     onChangeText={(t) => setEcuCodeText(t.replace(/\D/g, '').slice(0, 4))}
-                    placeholder="4821"
+                    placeholder="Optional"
                     placeholderTextColor={COCKPIT.muted}
                     keyboardType="numeric"
                     maxLength={4}
@@ -489,40 +512,42 @@ export function SpeedCardStudioModal({
               </View>
             ) : null}
 
-            <View style={styles.socialRow}>
-              <Pressable
-                onPress={() => handleShareSocial('Instagram')}
-                style={({ pressed }) => [styles.igBtn, pressed && styles.pressed]}
-              >
-                <Ionicons name="logo-instagram" size={17} color={COLORS.white} />
-                <Text style={styles.socialBtnText}>Instagram</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => handleShareSocial('Facebook')}
-                style={({ pressed }) => [styles.fbBtn, pressed && styles.pressed]}
-              >
-                <Ionicons name="logo-facebook" size={17} color={COLORS.white} />
-                <Text style={styles.socialBtnText}>Facebook</Text>
-              </Pressable>
-            </View>
+            {Platform.OS !== 'web' ? (
+              <Text style={styles.switchLbl}>
+                Tip: screenshot the card above to post the image. Share sends the caption.
+              </Text>
+            ) : null}
           </ScrollView>
 
           {/* Pinned Footer Actions */}
           <View style={styles.pinnedFooter}>
+            {Platform.OS === 'web' ? (
+              <Pressable
+                onPress={handleDownloadGraphic}
+                style={({ pressed }) => [styles.savePngBtn, pressed && styles.pressed]}
+              >
+                <Ionicons name="download-outline" size={16} color={COCKPIT.ink} />
+                <Text style={styles.savePngBtnText}>Save PNG</Text>
+              </Pressable>
+            ) : null}
             <Pressable
-              onPress={handleDownloadGraphic}
-              style={({ pressed }) => [styles.savePngBtn, pressed && styles.pressed]}
-            >
-              <Ionicons name="download-outline" size={16} color={COCKPIT.ink} />
-              <Text style={styles.savePngBtnText}>Save PNG Graphic</Text>
-            </Pressable>
-            <Pressable
-              onPress={handlePostToClub}
+              onPress={handleShareSocial}
               style={({ pressed }) => [styles.clubBtn, pressed && styles.pressed]}
             >
-              <Ionicons name="people-outline" size={16} color={COLORS.white} />
-              <Text style={styles.socialBtnText}>Post to Club</Text>
+              <Ionicons name="share-outline" size={16} color={COLORS.white} />
+              <Text style={styles.socialBtnText}>
+                {Platform.OS === 'web' ? 'Share' : 'Share Caption'}
+              </Text>
             </Pressable>
+            {FEATURES.clubPosting ? (
+              <Pressable
+                onPress={handlePostToClub}
+                style={({ pressed }) => [styles.clubBtn, pressed && styles.pressed]}
+              >
+                <Ionicons name="people-outline" size={16} color={COLORS.white} />
+                <Text style={styles.socialBtnText}>Post to Club</Text>
+              </Pressable>
+            ) : null}
           </View>
         </View>
       </View>
@@ -848,30 +873,6 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.bold,
     fontSize: 12,
     fontWeight: '700',
-  },
-  socialRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  igBtn: {
-    flex: 1,
-    minHeight: 42,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    backgroundColor: '#C13584',
-    borderRadius: RADIUS.sm,
-  },
-  fbBtn: {
-    flex: 1,
-    minHeight: 42,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    backgroundColor: '#1877F2',
-    borderRadius: RADIUS.sm,
   },
   pinnedFooter: {
     flexDirection: 'row',

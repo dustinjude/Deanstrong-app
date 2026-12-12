@@ -19,25 +19,49 @@ import {
 import { AppStateProvider, useAppState } from '../src/context/AppStateContext';
 import { COLORS, FONTS, RADIUS } from '../src/theme/tokens';
 
-// Keep branded splash visible until icon and OEM+ typography load.
+// Keep the branded splash visible until fonts and the rider's saved data have loaded.
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
+const TOAST_ICONS = {
+  success: { name: 'checkmark-circle', color: '#22C55E' },
+  info: { name: 'information-circle', color: '#93C5FD' },
+  error: { name: 'alert-circle', color: '#F87171' },
+} as const;
+
+/**
+ * Keeps the splash screen up until saved app state has loaded, so screens never flash an
+ * empty garage or cart before the rider's data appears.
+ */
+function HydrationGate({ children }: { children: React.ReactNode }) {
+  const { hydrated } = useAppState();
+  useEffect(() => {
+    if (hydrated) SplashScreen.hideAsync().catch(() => {});
+  }, [hydrated]);
+  if (!hydrated) return null;
+  return <>{children}</>;
+}
+
 function GlobalToastOverlay() {
-  const { toastMessage, dismissToast } = useAppState();
+  const { toastMessage, toastTone, dismissToast } = useAppState();
   const router = useRouter();
   const pathname = usePathname();
   const insets = useSafeAreaInsets();
   if (!toastMessage) return null;
-  const isCartToast = toastMessage.toLowerCase().includes('cart') && pathname !== '/cart';
+  const icon = TOAST_ICONS[toastTone] ?? TOAST_ICONS.success;
+  const isCartToast =
+    toastTone === 'success' && toastMessage.toLowerCase().includes('cart') && pathname !== '/cart';
   return (
     <View
       style={[styles.toastWrap, { bottom: Math.max(78, insets.bottom + 70) }]}
       pointerEvents="box-none"
       accessibilityLiveRegion="polite"
     >
-      <View style={styles.toastCard}>
-        <Ionicons name="checkmark-circle" size={18} color="#22C55E" />
-        <Text style={styles.toastText} numberOfLines={2}>
+      <View
+        style={[styles.toastCard, toastTone === 'error' && { borderLeftColor: icon.color }]}
+        accessibilityRole="alert"
+      >
+        <Ionicons name={icon.name} size={18} color={icon.color} />
+        <Text style={styles.toastText} numberOfLines={3}>
           {toastMessage}
         </Text>
         {isCartToast ? (
@@ -69,9 +93,6 @@ export default function RootLayout() {
   });
   const ready = fontsLoaded || !!fontError;
 
-  useEffect(() => {
-    if (ready) SplashScreen.hideAsync().catch(() => {});
-  }, [ready]);
 
   useEffect(() => {
     if (Platform.OS !== 'web' || typeof document === 'undefined') return;
@@ -96,30 +117,32 @@ export default function RootLayout() {
     <SafeAreaProvider>
       <AppStateProvider>
         <StatusBar style="dark" />
-        <View style={{ flex: 1, backgroundColor: COLORS.bg }}>
-          <Stack
-            screenOptions={{
-              headerShown: false,
-              contentStyle: { backgroundColor: COLORS.bg },
-            }}
-          >
-            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-            <Stack.Screen name="product/[handle]" options={{ headerShown: false }} />
-            <Stack.Screen name="cart" options={{ headerShown: false }} />
-            <Stack.Screen name="scanner" options={{ headerShown: false }} />
-            <Stack.Screen name="custom-package" options={{ headerShown: false }} />
-            <Stack.Screen name="packages" options={{ headerShown: false }} />
-            <Stack.Screen name="estimator" options={{ headerShown: false }} />
-            <Stack.Screen name="reflash" options={{ headerShown: false }} />
-            <Stack.Screen name="build-list" options={{ headerShown: false }} />
-            <Stack.Screen name="winners-circle" options={{ headerShown: false }} />
-            <Stack.Screen name="garage" options={{ headerShown: false }} />
-            <Stack.Screen name="rewards" options={{ headerShown: false }} />
-            <Stack.Screen name="account" options={{ headerShown: false }} />
-            <Stack.Screen name="gps" options={{ headerShown: false }} />
-          </Stack>
-          <GlobalToastOverlay />
-        </View>
+        <HydrationGate>
+          <View style={{ flex: 1, backgroundColor: COLORS.bg }}>
+            <Stack
+              screenOptions={{
+                headerShown: false,
+                contentStyle: { backgroundColor: COLORS.bg },
+              }}
+            >
+              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+              <Stack.Screen name="product/[handle]" options={{ headerShown: false }} />
+              <Stack.Screen name="cart" options={{ headerShown: false }} />
+              <Stack.Screen name="scanner" options={{ headerShown: false }} />
+              <Stack.Screen name="custom-package" options={{ headerShown: false }} />
+              <Stack.Screen name="packages" options={{ headerShown: false }} />
+              <Stack.Screen name="estimator" options={{ headerShown: false }} />
+              <Stack.Screen name="reflash" options={{ headerShown: false }} />
+              <Stack.Screen name="build-list" options={{ headerShown: false }} />
+              <Stack.Screen name="winners-circle" options={{ headerShown: false }} />
+              <Stack.Screen name="garage" options={{ headerShown: false }} />
+              <Stack.Screen name="rewards" options={{ headerShown: false }} />
+              <Stack.Screen name="account" options={{ headerShown: false }} />
+              <Stack.Screen name="gps" options={{ headerShown: false }} />
+            </Stack>
+            <GlobalToastOverlay />
+          </View>
+        </HydrationGate>
       </AppStateProvider>
     </SafeAreaProvider>
   );

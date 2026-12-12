@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, FONTS, RADIUS, SHOP_CONFIG } from '../src/theme/tokens';
 import { CommandHeader } from '../src/components/CommandHeader';
@@ -18,6 +19,38 @@ import { fetchProductsByHandles, ProductSummary } from '../src/lib/shopify';
 import { REFLASH_FORM_MODS, REFLASH_TIERS } from '../src/lib/storeCatalog';
 import { computeDealerNet, formatMoney } from '../src/lib/pricing';
 import { ReflashSpecSubmission, useAppState } from '../src/context/AppStateContext';
+import { emailShop, handOffMessage, HandOffResult } from '../src/lib/sendToShop';
+
+// The same choices the website's Reflash Order Form offers.
+const MAKES = ['Yamaha', 'Sea-Doo', 'Kawasaki'];
+const FUELS = ['93 Octane Pump Gas', '91 Octane Pump Gas', 'E85 Ethanol', 'VP / Sunoco Race Fuel (100+)'];
+
+function skiLine(rec: Pick<ReflashSpecSubmission, 'skiYear' | 'make' | 'hullModel'>) {
+  const model = rec.hullModel.trim();
+  const make = rec.make.trim();
+  const withMake =
+    make && !model.toLowerCase().startsWith(make.toLowerCase()) ? `${make} ${model}` : model;
+  return [rec.skiYear.trim(), withMake].filter(Boolean).join(' ');
+}
+
+function specSheetText(rec: ReflashSpecSubmission) {
+  return [
+    `ECU BENCH SPEC SHEET (${rec.id})`,
+    `Order #: ${rec.orderNumber || 'Not ordered yet'}`,
+    `Name: ${rec.fullName}`,
+    `Phone: ${rec.phone || '-'}`,
+    `Email: ${rec.email || '-'}`,
+    `Watercraft: ${skiLine(rec)}`,
+    `Fuel: ${rec.fuelOctane}`,
+    `Riding location & water: ${rec.waterConditions || '-'}`,
+    `Mods: ${rec.mods.join(', ') || 'Stock / none'}`,
+    `Notes: ${rec.notes || '-'}`,
+    '',
+    'Ship the ECU to:',
+    ...SHOP_CONFIG.ecuShipTo,
+    `Phone: ${SHOP_CONFIG.phoneDisplay}`,
+  ].join('\n');
+}
 
 export default function ReflashCenterScreen() {
   const router = useRouter();
@@ -27,35 +60,30 @@ export default function ReflashCenterScreen() {
     activePlatform,
     addProductToCart,
     reflashSubmissions,
-    submitReflashSpecForm,
+    saveReflashSpecSheet,
     requestAccountSection,
-    showToast,
   } = useAppState();
 
   const [productMap, setProductMap] = useState<Record<string, ProductSummary>>({});
   const [addingHandle, setAddingHandle] = useState<string | null>(null);
 
-  // Mail-In ECU Spec Form state
+  // Mail-in ECU spec sheet (mirrors deanstrong.cc/pages/reflash-order-form)
   const [orderNumber, setOrderNumber] = useState('');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
-  const [skiYear, setSkiYear] = useState(activeSki.year || '2024');
-  const [make, setMake] = useState(
-    activePlatform.make === 'Sea-Doo'
-      ? 'Sea-Doo'
-      : activePlatform.make === 'Kawasaki'
-      ? 'Kawasaki'
-      : 'Yamaha'
-  );
-  const [hullModel, setHullModel] = useState(activePlatform.name);
-  const [fuelOctane, setFuelOctane] = useState('93 Pump Gas');
-  const [waterConditions, setWaterConditions] = useState('Freshwater Lake · 85°F');
-  const [mods, setMods] = useState<string[]>(['Cold Air Intake']);
+  const [skiYear, setSkiYear] = useState(activeSki?.year ?? '');
+  const [make, setMake] = useState<string>(activePlatform?.make ?? '');
+  const [hullModel, setHullModel] = useState(activePlatform?.shortName ?? '');
+  const [fuelOctane, setFuelOctane] = useState('');
+  const [waterConditions, setWaterConditions] = useState('');
+  const [mods, setMods] = useState<string[]>([]);
   const [notes, setNotes] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
   const [lastSaved, setLastSaved] = useState<ReflashSpecSubmission | null>(
     reflashSubmissions[0] || null
   );
+  const [handOff, setHandOff] = useState<HandOffResult | null>(null);
 
   useEffect(() => {
     fetchProductsByHandles(REFLASH_TIERS.map((t) => t.handle))
@@ -63,22 +91,21 @@ export default function ReflashCenterScreen() {
       .catch(() => {});
   }, []);
 
-  const orderedTiers = useMemo(() => {
-    const score = (id: string, name: string) => {
-      const m = activePlatform.make;
-      const pName = activePlatform.name.toLowerCase();
-      if (m === 'Sea-Doo' && (id.includes('seadoo') || name.includes('Sea-Doo'))) return 0;
-      if (m === 'Yamaha') {
-        if (pName.includes('svho') && id === 'svho') return 0;
-        if (!pName.includes('svho') && id === 'ho-sho') return 0;
-        if (name.includes('Yamaha')) return 1;
-      }
-      return 2;
-    };
-    return [...REFLASH_TIERS].sort(
-      (a, b) => score(a.id, a.tierName) - score(b.id, b.tierName)
-    );
-  }, [activePlatform]);
+  const suggestedTierId = useMemo(
+    () =>
+      activePlatform
+        ? (REFLASH_TIERS.find((t) => t.platformIds.includes(activePlatform.id))?.id ?? null)
+        : null,
+    [activePlatform]
+  );
+
+  const orderedTiers = useMemo(
+    () =>
+      [...REFLASH_TIERS].sort(
+        (a, b) => Number(b.id === suggestedTierId) - Number(a.id === suggestedTierId)
+      ),
+    [suggestedTierId]
+  );
 
   const toggleMod = (mod: string) => {
     setMods((prev) => (prev.includes(mod) ? prev.filter((x) => x !== mod) : [...prev, mod]));
@@ -92,37 +119,66 @@ export default function ReflashCenterScreen() {
     }
     setAddingHandle(handle);
     try {
-      await addProductToCart(prod, prod.primaryVariantId, 1, 'bench');
+      await addProductToCart(prod, prod.primaryVariantId, 1, 'mail-in');
     } finally {
       setAddingHandle(null);
     }
   };
 
-  const handleSubmitSpec = () => {
-    if (!fullName.trim() || !hullModel.trim()) {
-      showToast('Enter your name and hull model so our bench team can match your map.');
+  const sendSheet = async (rec: ReflashSpecSubmission) => {
+    const subject = `ECU Reflash Spec Sheet: ${skiLine(rec)}${
+      rec.orderNumber ? ` (Order ${rec.orderNumber})` : ''
+    }`;
+    const body = `Hi Dean Strong bench team,\n\nHere is the spec sheet for my ECU.\n\n${specSheetText(
+      rec
+    )}\n\nSent from the Dean Strong app`;
+    setHandOff(await emailShop(subject, body));
+  };
+
+  const handleSubmitSpec = async () => {
+    if (!fullName.trim()) {
+      setFormError('Add your name.');
       return;
     }
-    const saved = submitReflashSpecForm({
-      orderNumber: orderNumber.trim() || 'PENDING-ORDER',
+    if (!phone.trim() && !email.trim()) {
+      setFormError('Add a phone number or email so the bench can reach you.');
+      return;
+    }
+    if (!make || !hullModel.trim()) {
+      setFormError('Choose your watercraft make and enter the hull model.');
+      return;
+    }
+    if (!fuelOctane) {
+      setFormError('Choose the fuel you run. The tune is built for it.');
+      return;
+    }
+    setFormError(null);
+    const saved = saveReflashSpecSheet({
+      orderNumber: orderNumber.trim(),
       fullName: fullName.trim(),
       email: email.trim(),
       phone: phone.trim(),
       skiYear: skiYear.trim(),
-      make: make.trim(),
+      make,
       hullModel: hullModel.trim(),
-      fuelOctane: fuelOctane.trim(),
+      fuelOctane,
       waterConditions: waterConditions.trim(),
       mods,
       notes: notes.trim(),
     });
     setLastSaved(saved);
+    await sendSheet(saved);
   };
 
   const handleShareSlip = async (rec: ReflashSpecSubmission) => {
-    await Share.share({
-      message: `DEAN STRONG ECU MAIL-IN SPEC SHEET (${rec.id})\nShip ECU to: ${SHOP_CONFIG.shopAddress}\nOrder #: ${rec.orderNumber}\nRider: ${rec.fullName} (${rec.phone || rec.email})\nSki: ${rec.skiYear} ${rec.make} ${rec.hullModel}\nFuel: ${rec.fuelOctane}\nMods: ${rec.mods.join(', ') || 'Stock'}\nNotes: ${rec.notes || 'None'}`,
-    }).catch(() => {});
+    try {
+      await Share.share({
+        title: 'ECU Bench Box Slip',
+        message: `${specSheetText(rec)}\n\nWrite your order number on the outside of the box.`,
+      });
+    } catch {
+      // The share sheet was unavailable; the slip is still on screen.
+    }
   };
 
   return (
@@ -130,7 +186,7 @@ export default function ReflashCenterScreen() {
       <CommandHeader
         showBack
         title="ECU Reflash & Spec Sheet"
-        subtitle="Compare Tunes · Mail-In Winter Park Form"
+        subtitle="Compare Tunes · Mail-In Spec Sheet"
       />
 
       <ScrollView
@@ -138,7 +194,6 @@ export default function ReflashCenterScreen() {
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
-        {/* 4-Digit Vault Quick Jump */}
         <Pressable
           onPress={() => {
             requestAccountSection('ecu');
@@ -150,9 +205,9 @@ export default function ReflashCenterScreen() {
             <Ionicons name="hardware-chip" size={18} color={COLORS.navy} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={styles.vaultTitle}>Already Have a 4-Digit ECU Code?</Text>
+            <Text style={styles.vaultTitle}>Have a Dean Strong ECU Code?</Text>
             <Text style={styles.vaultSub}>
-              Open your 4-Digit ECU Reflash Vault in Account to inspect saved maps &amp; RPM limits.
+              Save it in My ECU Codes so it&apos;s handy when you call the shop.
             </Text>
           </View>
           <Ionicons name="chevron-forward" size={18} color={COLORS.inkSoft} />
@@ -160,28 +215,23 @@ export default function ReflashCenterScreen() {
 
         {/* Reflash Comparison Table */}
         <View style={styles.section}>
-          <Text style={styles.eyebrow}>WORLD-CHAMPION BENCH TUNES</Text>
+          <Text style={styles.eyebrow}>DEAN&apos;S TEAM BENCH TUNES</Text>
           <Text style={styles.sectionTitle}>Find Your Reflash Level</Text>
-          {orderedTiers.map((tier, idx) => {
+          {orderedTiers.map((tier) => {
             const prod = productMap[tier.handle];
             const msrp = prod?.price ?? tier.fallbackPrice;
             const dealer = computeDealerNet(msrp, tier.dealerEcuEligible ? ['ecu'] : []);
             const showDealer = dealerEnabled && dealer.hasDealerDiscount;
-            const isActiveMatch =
-              idx === 0 &&
-              ((activePlatform.make === 'Sea-Doo' && tier.id.includes('seadoo')) ||
-                (activePlatform.make === 'Yamaha' && tier.tierName.includes('Yamaha')));
+            const suggested = Boolean(activePlatform) && tier.id === suggestedTierId;
 
             return (
-              <View
-                key={tier.id}
-                style={[styles.tierCard, isActiveMatch && styles.tierCardActive]}
-              >
-                {isActiveMatch ? (
+              <View key={tier.id} style={[styles.tierCard, suggested && styles.tierCardActive]}>
+                {suggested && activePlatform ? (
                   <View style={styles.matchPill}>
                     <Ionicons name="checkmark-circle" size={12} color={COLORS.green} />
                     <Text style={styles.matchPillTxt}>
-                      MATCHES YOUR ACTIVE SKI ({activePlatform.shortName.toUpperCase()})
+                      SUGGESTED FOR YOUR {activePlatform.shortName.toUpperCase()} · CHECK SUPPORTED
+                      YEARS
                     </Text>
                   </View>
                 ) : null}
@@ -191,14 +241,14 @@ export default function ReflashCenterScreen() {
                     <Text style={styles.tierTitle}>{prod?.title || tier.tierName}</Text>
                     <Text style={styles.tierPrice}>
                       {formatMoney(showDealer ? dealer.dealerPrice : msrp)}
-                      {showDealer ? `  (${dealer.badge})` : ''}
+                      {showDealer ? `  (${dealer.badge} preview)` : ''}
                     </Text>
                   </View>
                   <Pressable
                     onPress={() => router.push(`/product/${encodeURIComponent(tier.handle)}`)}
                     style={styles.tierInspect}
                   >
-                    <Text style={styles.tierInspectTxt}>Inspect</Text>
+                    <Text style={styles.tierInspectTxt}>Details</Text>
                   </Pressable>
                 </View>
 
@@ -214,6 +264,10 @@ export default function ReflashCenterScreen() {
                   <View style={styles.specRow}>
                     <Text style={styles.specKey}>PARTS NEEDED</Text>
                     <Text style={styles.specVal}>{tier.partsNeeded}</Text>
+                  </View>
+                  <View style={styles.specRow}>
+                    <Text style={styles.specKey}>TURNAROUND</Text>
+                    <Text style={styles.specVal}>{tier.turnaround}</Text>
                   </View>
                 </View>
 
@@ -236,20 +290,31 @@ export default function ReflashCenterScreen() {
           })}
         </View>
 
-        {/* Mail-In ECU Spec Form */}
+        {/* Mail-In ECU Spec Sheet */}
         <View style={styles.formCard}>
-          <Text style={styles.eyebrow}>SHIP TO WINTER PARK BENCH</Text>
+          <Text style={styles.eyebrow}>AFTER YOU ORDER</Text>
           <Text style={styles.sectionTitle}>Mail-In ECU Spec Sheet</Text>
           <Text style={styles.formSub}>
-            Mail your ECU to {SHOP_CONFIG.shopAddress}. Complete your hardware sheet below and
-            print or slip the Spec ID inside your box for same-day turnaround.
+            Every tune is built to your ski, fuel and mods. Fill this in and email it to the shop,
+            then ship your stock ECU (the module alone) to the address below.
           </Text>
+          <View style={styles.shipToBox}>
+            {SHOP_CONFIG.ecuShipTo.map((line) => (
+              <Text key={line} style={styles.shipToLine}>
+                {line}
+              </Text>
+            ))}
+            <Text style={styles.shipToHint}>
+              Write your order number on the outside of the box, pad the ECU in anti-static or
+              bubble wrap, and insure it for $1,200+.
+            </Text>
+          </View>
 
           <Text style={styles.lbl}>Order Number</Text>
           <TextInput
             value={orderNumber}
             onChangeText={setOrderNumber}
-            placeholder="#DS-10482 (optional before checkout)"
+            placeholder="From your order confirmation email"
             placeholderTextColor={COLORS.muted}
             style={styles.input}
           />
@@ -269,7 +334,7 @@ export default function ReflashCenterScreen() {
               <TextInput
                 value={phone}
                 onChangeText={setPhone}
-                placeholder="(407) 555-0192"
+                placeholder="Your phone"
                 placeholderTextColor={COLORS.muted}
                 keyboardType="phone-pad"
                 style={styles.input}
@@ -289,51 +354,74 @@ export default function ReflashCenterScreen() {
             </View>
           </View>
 
+          <Text style={styles.lbl}>Watercraft Make *</Text>
+          <View style={styles.modsWrap}>
+            {MAKES.map((m) => {
+              const on = make === m;
+              return (
+                <Pressable
+                  key={m}
+                  onPress={() => setMake(m)}
+                  style={[styles.modChip, on && styles.modChipActive]}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: on }}
+                >
+                  <Text style={[styles.modChipTxt, on && styles.modChipTxtActive]}>{m}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+
           <View style={styles.twoCol}>
             <View style={{ width: 82 }}>
               <Text style={styles.lbl}>Ski Year</Text>
               <TextInput
                 value={skiYear}
-                onChangeText={setSkiYear}
-                placeholder="2024"
+                onChangeText={(t) => setSkiYear(t.replace(/\D/g, '').slice(0, 4))}
+                placeholder="Year"
                 placeholderTextColor={COLORS.muted}
+                keyboardType="number-pad"
                 style={styles.input}
               />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={styles.lbl}>Watercraft Make &amp; Model *</Text>
+              <Text style={styles.lbl}>Hull Model *</Text>
               <TextInput
                 value={hullModel}
                 onChangeText={setHullModel}
-                placeholder="Yamaha GP1800R SVHO"
+                placeholder="e.g. GP1800R SVHO"
                 placeholderTextColor={COLORS.muted}
                 style={styles.input}
               />
             </View>
           </View>
 
-          <View style={styles.twoCol}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.lbl}>Fuel Octane</Text>
-              <TextInput
-                value={fuelOctane}
-                onChangeText={setFuelOctane}
-                placeholder="93 Octane"
-                placeholderTextColor={COLORS.muted}
-                style={styles.input}
-              />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.lbl}>Water &amp; Climate</Text>
-              <TextInput
-                value={waterConditions}
-                onChangeText={setWaterConditions}
-                placeholder="FL Freshwater / 88°F"
-                placeholderTextColor={COLORS.muted}
-                style={styles.input}
-              />
-            </View>
+          <Text style={styles.lbl}>Fuel Octane *</Text>
+          <View style={styles.modsWrap}>
+            {FUELS.map((f) => {
+              const on = fuelOctane === f;
+              return (
+                <Pressable
+                  key={f}
+                  onPress={() => setFuelOctane(f)}
+                  style={[styles.modChip, on && styles.modChipActive]}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: on }}
+                >
+                  <Text style={[styles.modChipTxt, on && styles.modChipTxtActive]}>{f}</Text>
+                </Pressable>
+              );
+            })}
           </View>
+
+          <Text style={styles.lbl}>Riding Location &amp; Water Conditions</Text>
+          <TextInput
+            value={waterConditions}
+            onChangeText={setWaterConditions}
+            placeholder="e.g. Central Florida lakes, freshwater, summer heat"
+            placeholderTextColor={COLORS.muted}
+            style={styles.input}
+          />
 
           <Text style={styles.lbl}>Installed Hardware</Text>
           <View style={styles.modsWrap}>
@@ -344,6 +432,8 @@ export default function ReflashCenterScreen() {
                   key={m}
                   onPress={() => toggleMod(m)}
                   style={[styles.modChip, on && styles.modChipActive]}
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: on }}
                 >
                   <Text style={[styles.modChipTxt, on && styles.modChipTxtActive]}>{m}</Text>
                 </Pressable>
@@ -351,41 +441,66 @@ export default function ReflashCenterScreen() {
             })}
           </View>
 
-          <Text style={styles.lbl}>Target RPM, SC Wheel Size, or Notes</Text>
+          <Text style={styles.lbl}>Target RPM, Supercharger Wheel Size, or Notes</Text>
           <TextInput
             value={notes}
             onChangeText={setNotes}
-            placeholder="e.g. RIVA R4 wheel, 9,300 RPM target, TiAL 50mm BOV"
+            placeholder="e.g. RIVA R4 wheel, 9,300 RPM target"
             placeholderTextColor={COLORS.muted}
             multiline
             style={[styles.input, { minHeight: 72, textAlignVertical: 'top' }]}
           />
 
+          {formError ? <Text style={styles.formError}>{formError}</Text> : null}
+
           <Pressable onPress={handleSubmitSpec} style={styles.submitBtn}>
-            <Ionicons name="document-text" size={16} color={COLORS.white} />
-            <Text style={styles.submitBtnTxt}>Generate Winter Park Spec Sheet</Text>
+            <Ionicons name="mail-outline" size={16} color={COLORS.white} />
+            <Text style={styles.submitBtnTxt}>Save &amp; Email to the Bench</Text>
+          </Pressable>
+          <Text style={styles.formSub}>
+            Opens your email app addressed to {SHOP_CONFIG.supportEmail}. Nothing is sent until
+            you press Send.
+          </Text>
+          <Pressable
+            onPress={() => WebBrowser.openBrowserAsync(SHOP_CONFIG.reflashFormUrl).catch(() => {})}
+            hitSlop={6}
+            accessibilityRole="link"
+          >
+            <Text style={styles.linkTxt}>Prefer the website? Open the Reflash Order Form →</Text>
           </Pressable>
         </View>
 
         {lastSaved ? (
           <View style={styles.slipCard}>
             <View style={styles.slipHead}>
-              <Text style={styles.eyebrow}>PACKING SLIP READY</Text>
+              <Text style={styles.eyebrow}>SAVED ON THIS PHONE</Text>
               <Text style={styles.slipId}>{lastSaved.id}</Text>
             </View>
-            <Text style={styles.slipTitle}>
-              {lastSaved.skiYear} {lastSaved.make} {lastSaved.hullModel}
+            <Text style={styles.slipTitle}>{skiLine(lastSaved)}</Text>
+            <Text style={styles.slipMeta}>
+              {lastSaved.fullName} · {lastSaved.fuelOctane}
+              {lastSaved.orderNumber ? ` · Order ${lastSaved.orderNumber}` : ''}
             </Text>
             <Text style={styles.slipMeta}>
-              Rider: {lastSaved.fullName} · Fuel: {lastSaved.fuelOctane}
+              Mods: {lastSaved.mods.join(', ') || 'Stock / none'}
             </Text>
-            <Text style={styles.slipMeta}>
-              Mods: {lastSaved.mods.join(', ') || 'Stock hardware'}
-            </Text>
-            <Pressable onPress={() => handleShareSlip(lastSaved)} style={styles.shareSlipBtn}>
-              <Ionicons name="share-outline" size={15} color={COLORS.white} />
-              <Text style={styles.shareSlipTxt}>Print / Share ECU Packing Slip</Text>
-            </Pressable>
+            {handOff ? <Text style={styles.slipMeta}>{handOffMessage(handOff)}</Text> : null}
+            <View style={styles.twoCol}>
+              <Pressable
+                onPress={() => sendSheet(lastSaved)}
+                style={[styles.shareSlipBtn, { flex: 1, backgroundColor: COLORS.navy }]}
+              >
+                <Ionicons name="mail-outline" size={15} color={COLORS.white} />
+                <Text style={styles.shareSlipTxt}>Email to Shop</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => handleShareSlip(lastSaved)}
+                style={[styles.shareSlipBtn, { flex: 1 }]}
+              >
+                <Ionicons name="share-outline" size={15} color={COLORS.white} />
+                <Text style={styles.shareSlipTxt}>Share Box Slip</Text>
+              </Pressable>
+            </View>
           </View>
         ) : null}
       </ScrollView>
@@ -558,6 +673,39 @@ const styles = StyleSheet.create({
     fontFamily: FONTS.regular,
     fontSize: 12.5,
     lineHeight: 18,
+  },
+  shipToBox: {
+    backgroundColor: COLORS.bg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.sm,
+    padding: 10,
+    gap: 1,
+  },
+  shipToLine: {
+    color: COLORS.ink,
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  shipToHint: {
+    color: COLORS.inkSoft,
+    fontFamily: FONTS.regular,
+    fontSize: 11.5,
+    lineHeight: 16,
+    marginTop: 6,
+  },
+  formError: {
+    color: COLORS.red,
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  linkTxt: {
+    color: COLORS.navy,
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    fontWeight: '700',
   },
   lbl: {
     color: COLORS.inkSoft,

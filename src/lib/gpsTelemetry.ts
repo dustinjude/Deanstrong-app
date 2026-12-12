@@ -4,6 +4,10 @@ export const MAX_PLAUSIBLE_MPH = 125;
 export const MAX_ACCEL_MPH_PER_SEC = 32; // catches sudden single-ping GPS bounces
 export const LAUNCH_ARM_MPH = 3.5;
 export const LAUNCH_TRIGGER_MPH = 5.0;
+/** Split clocks start when the ski crosses this speed (estimated between fixes). */
+export const LAUNCH_START_MPH = 0.5;
+/** A launch only counts as a standing start if the last slow fix is this recent. */
+export const MAX_LAUNCH_GAP_MS = 3000;
 export const MAX_TRACK_POINTS = 180;
 
 export interface GpsTrackPoint {
@@ -42,8 +46,11 @@ export interface LiveGpsSession {
   accuracySumM: number;
   accuracyCount: number;
   rejectedSpikes: number;
+  /** True once a near-stop has been seen, so rolling starts never produce 0–60 times. */
   launchArmed: boolean;
   launchStartMs: number | null;
+  /** Most recent fix at or below LAUNCH_ARM_MPH (absent in sessions saved by older builds). */
+  lastSlowFix?: { mph: number; t: number } | null;
   launchHit60: boolean;
   launchHit75: boolean;
   launchHit80: boolean;
@@ -79,8 +86,9 @@ export function createEmptySession(
     accuracySumM: 0,
     accuracyCount: 0,
     rejectedSpikes: 0,
-    launchArmed: true,
+    launchArmed: false,
     launchStartMs: null,
+    lastSlowFix: null,
     launchHit60: false,
     launchHit75: false,
     launchHit80: false,
@@ -133,13 +141,32 @@ export function gpsSignalQuality(accuracyM: number | null): {
   return { label: `Weak Signal (±${Math.round(accuracyM)}m)`, tier: 'weak' };
 }
 
+/** Time (ms) at which speed crossed `target` between two fixes, by linear interpolation. */
+function crossingTime(
+  prev: { mph: number; t: number } | null | undefined,
+  mph: number,
+  t: number,
+  target: number
+): number {
+  if (!prev || prev.mph >= target || mph <= prev.mph || t <= prev.t) return t;
+  const frac = Math.min(1, Math.max(0, (target - prev.mph) / (mph - prev.mph)));
+  return prev.t + frac * (t - prev.t);
+}
+
 /**
  * Pure telemetry reducer: filters noisy fixes, rejects impossible speed spikes,
- * detects automatic standing-start launches (>= 5 MPH) for 0-60 / 0-75 / 0-80 splits,
- * accumulates distance, and records the breadcrumb track.
+ * detects standing-start launches for 0-60 / 0-75 / 0-80 splits, accumulates distance,
+ * and records the breadcrumb track.
+ *
+ * Splits are timed from the moment the ski left rest (estimated between the last
+ * near-stopped fix and the next one) to the moment it crossed each target speed, so
+ * they aren't shortened by starting the clock at the 5 MPH trigger.
  */
 export function processGpsFix(session: LiveGpsSession, fix: RawGpsFix): LiveGpsSession {
   if (!session.active || session.paused) return session;
+  // The foreground watcher and the background task can both deliver the same fix, and
+  // background batches can arrive late: ignore anything not newer than the last fix.
+  if (session.lastFix && fix.timestampMs <= session.lastFix.t) return session;
 
   const next: LiveGpsSession = {
     ...session,
@@ -210,34 +237,47 @@ export function processGpsFix(session: LiveGpsSession, fix: RawGpsFix): LiveGpsS
     next.peakMph = mph;
   }
 
-  // Auto-launch split detection: re-arms whenever ski slows below 3.5 MPH.
+  // Launch detection: arms only after the ski is seen (nearly) stopped, so a recording
+  // started while already moving never produces a 0–60 time.
+  const prevFix = session.lastFix;
   if (mph <= LAUNCH_ARM_MPH) {
     next.launchArmed = true;
     next.launchStartMs = null;
     next.launchHit60 = false;
     next.launchHit75 = false;
     next.launchHit80 = false;
+    next.lastSlowFix = { mph, t: fix.timestampMs };
   } else if (next.launchArmed && next.launchStartMs === null && mph >= LAUNCH_TRIGGER_MPH) {
-    next.launchStartMs = fix.timestampMs;
     next.launchArmed = false;
+    const slow = next.lastSlowFix;
+    if (slow && fix.timestampMs - slow.t <= MAX_LAUNCH_GAP_MS) {
+      next.launchStartMs = crossingTime(slow, mph, fix.timestampMs, LAUNCH_START_MPH);
+    }
   }
 
   if (next.launchStartMs !== null) {
-    const splitSec = Number(Math.max(0.1, (fix.timestampMs - next.launchStartMs) / 1000).toFixed(2));
+    const startMs = next.launchStartMs;
+    const splitAt = (target: number) =>
+      Number(
+        Math.max(0.1, (crossingTime(prevFix, mph, fix.timestampMs, target) - startMs) / 1000).toFixed(2)
+      );
     if (!next.launchHit60 && mph >= 60) {
       next.launchHit60 = true;
+      const splitSec = splitAt(60);
       if (next.zeroTo60Sec === null || splitSec < next.zeroTo60Sec) {
         next.zeroTo60Sec = splitSec;
       }
     }
     if (!next.launchHit75 && mph >= 75) {
       next.launchHit75 = true;
+      const splitSec = splitAt(75);
       if (next.zeroTo75Sec === null || splitSec < next.zeroTo75Sec) {
         next.zeroTo75Sec = splitSec;
       }
     }
     if (!next.launchHit80 && mph >= 80) {
       next.launchHit80 = true;
+      const splitSec = splitAt(80);
       if (next.zeroTo80Sec === null || splitSec < next.zeroTo80Sec) {
         next.zeroTo80Sec = splitSec;
       }

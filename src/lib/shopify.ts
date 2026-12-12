@@ -91,7 +91,7 @@ const CART_FIELDS = `
     subtotalAmount { amount currencyCode }
     totalAmount { amount currencyCode }
   }
-  lines(first: 40) {
+  lines(first: 100) {
     nodes {
       id
       quantity
@@ -119,20 +119,80 @@ const CART_FIELDS = `
   }
 `;
 
+/** Shopify refused a cart change and said why (sold out, quantity limit, and so on). */
+export class ShopifyUserError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ShopifyUserError';
+  }
+}
+
+/** The store could not be reached (offline, timed out, or the server failed). */
+export class StoreUnreachableError extends Error {
+  constructor(message = 'Store unreachable') {
+    super(message);
+    this.name = 'StoreUnreachableError';
+  }
+}
+
+/** A cart after a change, plus any notes Shopify attached (for example, limited stock). */
+export interface CartMutationResult {
+  cart: ShopifyCart;
+  warnings: string[];
+}
+
+const REQUEST_TIMEOUT_MS = 15000;
+
 async function storefrontGql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
-  const res = await fetch(SHOP_CONFIG.storefrontApiUrl, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query, variables }),
-  });
-  if (!res.ok) {
-    throw new Error(`Shopify Storefront HTTP ${res.status}`);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (SHOP_CONFIG.storefrontToken) {
+    headers['X-Shopify-Storefront-Access-Token'] = SHOP_CONFIG.storefrontToken;
   }
-  const json = await res.json();
-  if (json.errors && json.errors.length > 0) {
-    throw new Error(json.errors[0].message || 'Shopify GraphQL error');
+  // Without a timeout a dead connection leaves spinners running forever.
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    let res: Response;
+    try {
+      res = await fetch(SHOP_CONFIG.storefrontApiUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ query, variables }),
+        signal: controller.signal,
+      });
+    } catch {
+      throw new StoreUnreachableError();
+    }
+    if (!res.ok) {
+      if (res.status >= 500 || res.status === 429) throw new StoreUnreachableError(`HTTP ${res.status}`);
+      throw new Error(`Shopify Storefront HTTP ${res.status}`);
+    }
+    const json = await res.json();
+    if (json.errors && json.errors.length > 0) {
+      throw new Error(json.errors[0].message || 'Shopify GraphQL error');
+    }
+    return json.data as T;
+  } finally {
+    clearTimeout(timer);
   }
-  return json.data as T;
+}
+
+interface CartPayload {
+  cart: any;
+  userErrors?: Array<{ message: string }>;
+  warnings?: Array<{ message: string }>;
+}
+
+function toCartResult(payload: CartPayload | null | undefined): CartMutationResult {
+  if (!payload) throw new Error('Empty response from Shopify');
+  if (payload.userErrors?.length) {
+    throw new ShopifyUserError(payload.userErrors[0].message);
+  }
+  if (!payload.cart) throw new Error('Shopify returned no cart');
+  return {
+    cart: mapCart(payload.cart),
+    warnings: (payload.warnings || []).map((w) => w.message).filter(Boolean),
+  };
 }
 
 function mapProduct(raw: any): ProductSummary {
@@ -372,93 +432,96 @@ export async function fetchProductsByHandles(handles: string[]): Promise<Record<
 export async function lookupBySkuOrQuery(input: string): Promise<ProductSummary[]> {
   const raw = input.trim();
   if (!raw) return [];
-  const exactSkuData = await storefrontGql<{ products: { nodes: any[] } }>(
-    `query ($q: String!) {
-      products(first: 8, query: $q) {
-        nodes { ${PRODUCT_FIELDS} }
-      }
-    }`,
-    { q: `sku:${raw} OR title:*${raw}*` }
-  );
-  const hits = (exactSkuData.products?.nodes || []).map(mapProduct);
-  if (hits.length > 0) return hits;
+  // Only plain SKU-like tokens go into Shopify's search syntax; anything else is a text search.
+  const token = raw.replace(/[^A-Za-z0-9._-]/g, '');
+  if (token && token === raw) {
+    const exactSkuData = await storefrontGql<{ products: { nodes: any[] } }>(
+      `query ($q: String!) {
+        products(first: 8, query: $q) {
+          nodes { ${PRODUCT_FIELDS} }
+        }
+      }`,
+      { q: `sku:${token} OR title:*${token}*` }
+    );
+    const hits = (exactSkuData.products?.nodes || []).map(mapProduct);
+    if (hits.length > 0) return hits;
+  }
   return searchProducts(raw, 8);
 }
 
-export async function createCart(lines: CartLineInputPayload[], note = ''): Promise<ShopifyCart> {
-  const data = await storefrontGql<{ cartCreate: { cart: any; userErrors: Array<{ message: string }> } }>(
+export async function createCart(lines: CartLineInputPayload[], note = ''): Promise<CartMutationResult> {
+  const data = await storefrontGql<{ cartCreate: CartPayload }>(
     `mutation ($input: CartInput!) {
       cartCreate(input: $input) {
         cart { ${CART_FIELDS} }
         userErrors { field message }
+        warnings { code message }
       }
     }`,
     { input: { lines, ...(note ? { note } : {}) } }
   );
-  if (data.cartCreate.userErrors?.length) {
-    throw new Error(data.cartCreate.userErrors[0].message);
-  }
-  return mapCart(data.cartCreate.cart);
+  return toCartResult(data.cartCreate);
 }
 
-export async function addCartLines(cartId: string, lines: CartLineInputPayload[]): Promise<ShopifyCart> {
-  const data = await storefrontGql<{ cartLinesAdd: { cart: any; userErrors: Array<{ message: string }> } }>(
+export async function addCartLines(
+  cartId: string,
+  lines: CartLineInputPayload[]
+): Promise<CartMutationResult> {
+  const data = await storefrontGql<{ cartLinesAdd: CartPayload }>(
     `mutation ($cartId: ID!, $lines: [CartLineInput!]!) {
       cartLinesAdd(cartId: $cartId, lines: $lines) {
         cart { ${CART_FIELDS} }
         userErrors { field message }
+        warnings { code message }
       }
     }`,
     { cartId, lines }
   );
-  if (data.cartLinesAdd.userErrors?.length) {
-    throw new Error(data.cartLinesAdd.userErrors[0].message);
-  }
-  return mapCart(data.cartLinesAdd.cart);
+  return toCartResult(data.cartLinesAdd);
 }
 
-export async function updateCartLineQty(cartId: string, lineId: string, quantity: number): Promise<ShopifyCart> {
-  const data = await storefrontGql<{ cartLinesUpdate: { cart: any; userErrors: Array<{ message: string }> } }>(
+export async function updateCartLineQty(
+  cartId: string,
+  lineId: string,
+  quantity: number
+): Promise<CartMutationResult> {
+  const data = await storefrontGql<{ cartLinesUpdate: CartPayload }>(
     `mutation ($cartId: ID!, $lines: [CartLineUpdateInput!]!) {
       cartLinesUpdate(cartId: $cartId, lines: $lines) {
         cart { ${CART_FIELDS} }
         userErrors { field message }
+        warnings { code message }
       }
     }`,
     { cartId, lines: [{ id: lineId, quantity }] }
   );
-  if (data.cartLinesUpdate.userErrors?.length) {
-    throw new Error(data.cartLinesUpdate.userErrors[0].message);
-  }
-  return mapCart(data.cartLinesUpdate.cart);
+  return toCartResult(data.cartLinesUpdate);
 }
 
-export async function removeCartLines(cartId: string, lineIds: string[]): Promise<ShopifyCart> {
-  const data = await storefrontGql<{ cartLinesRemove: { cart: any; userErrors: Array<{ message: string }> } }>(
+export async function removeCartLines(cartId: string, lineIds: string[]): Promise<CartMutationResult> {
+  const data = await storefrontGql<{ cartLinesRemove: CartPayload }>(
     `mutation ($cartId: ID!, $lineIds: [ID!]!) {
       cartLinesRemove(cartId: $cartId, lineIds: $lineIds) {
         cart { ${CART_FIELDS} }
         userErrors { field message }
+        warnings { code message }
       }
     }`,
     { cartId, lineIds }
   );
-  if (data.cartLinesRemove.userErrors?.length) {
-    throw new Error(data.cartLinesRemove.userErrors[0].message);
-  }
-  return mapCart(data.cartLinesRemove.cart);
+  return toCartResult(data.cartLinesRemove);
 }
 
+/**
+ * Loads a cart. Resolves null when Shopify no longer has it (checked out or expired) and
+ * throws when the store can't be reached, so callers never mistake "offline" for "gone".
+ */
 export async function fetchCart(cartId: string): Promise<ShopifyCart | null> {
-  try {
-    const data = await storefrontGql<{ cart: any | null }>(
-      `query ($id: ID!) {
-        cart(id: $id) { ${CART_FIELDS} }
-      }`,
-      { id: cartId }
-    );
-    return data.cart ? mapCart(data.cart) : null;
-  } catch {
-    return null;
-  }
+  const data = await storefrontGql<{ cart: any | null }>(
+    `query ($id: ID!) {
+      cart(id: $id) { ${CART_FIELDS} }
+    }`,
+    { id: cartId }
+  );
+  return data.cart ? mapCart(data.cart) : null;
 }

@@ -26,11 +26,11 @@ import {
   searchProductsPage,
 } from '../../src/lib/shopify';
 import { AUTHORIZED_BRANDS, STORE_DEPARTMENTS } from '../../src/lib/storeCatalog';
-import { evaluateFitment } from '../../src/lib/fitment';
+import { evaluateFitment, passesSkiFilter } from '../../src/lib/fitment';
 import { useAppState } from '../../src/context/AppStateContext';
 
 const QUICK_CATEGORIES = [
-  { key: 'all', label: 'All 808 Parts' },
+  { key: 'all', label: 'All Parts' },
   { key: 'dean-strong-parts', label: 'Dean Strong' },
   { key: 'performance-packages', label: 'Stage Kits' },
   { key: 'ecu-reflash', label: 'ECU Reflash' },
@@ -154,18 +154,16 @@ export default function ShopScreen() {
 
   const displayedProducts = useMemo(() => {
     let list = [...products];
-    if (filterByActiveSki) {
-      list = list.filter((p) => {
-        const res = evaluateFitment(p, activePlatform, activeSki.year);
-        return res.status === 'exact' || res.status === 'universal';
-      });
+    if (filterByActiveSki && activePlatform) {
+      // Hides parts whose names point to other models. It can't prove a part fits.
+      list = list.filter((p) => passesSkiFilter(evaluateFitment(p, activePlatform, activeSki?.year).status));
     }
     if (activeSearch.trim()) {
       if (sortBy === 'price-asc') list.sort((a, b) => a.price - b.price);
       else if (sortBy === 'price-desc') list.sort((a, b) => b.price - a.price);
     }
     return list;
-  }, [products, filterByActiveSki, activePlatform, activeSki.year, activeSearch, sortBy]);
+  }, [products, filterByActiveSki, activePlatform, activeSki?.year, activeSearch, sortBy]);
 
   const cycleSort = () => {
     setSortBy((prev) =>
@@ -225,15 +223,19 @@ export default function ShopScreen() {
           <Pressable onPress={() => setFitmentModalOpen(true)} style={styles.fitBar}>
             <Ionicons name="water" size={14} color={COLORS.voltBg} />
             <Text style={styles.fitBarText} numberOfLines={1}>
-              {activeSki.year.slice(-2)} {activePlatform.shortName}
+              {activePlatform
+                ? `${activeSki?.year ? `${activeSki.year.slice(-2)} ` : ''}${activePlatform.shortName}`
+                : 'Add Your Ski'}
             </Text>
             <Ionicons name="chevron-down" size={13} color="#94A3B8" />
           </Pressable>
 
           <Pressable
-            onPress={() => setFilterByActiveSki(!filterByActiveSki)}
+            onPress={() =>
+              activePlatform ? setFilterByActiveSki(!filterByActiveSki) : setFitmentModalOpen(true)
+            }
             style={[styles.exactMiniChip, filterByActiveSki && styles.exactMiniChipActive]}
-            accessibilityLabel="Toggle Exact Fit filter"
+            accessibilityLabel="Hide parts made for other models"
           >
             <Ionicons
               name={filterByActiveSki ? 'checkmark-circle' : 'checkmark-circle-outline'}
@@ -241,7 +243,7 @@ export default function ShopScreen() {
               color={filterByActiveSki ? COLORS.white : COLORS.voltBg}
             />
             <Text style={[styles.exactMiniTxt, filterByActiveSki && styles.exactMiniTxtActive]}>
-              Exact Fit
+              My Ski
             </Text>
           </Pressable>
 
@@ -345,7 +347,7 @@ export default function ShopScreen() {
             <Text style={styles.emptyTitle}>No parts matched this filter</Text>
             <Text style={styles.emptySub}>
               {filterByActiveSki
-                ? 'Try disabling "Exact Fit" or clearing your search.'
+                ? 'Try turning off "My Ski" or clearing your search.'
                 : 'Can’t find it? Dustin can source any Yamaha, Sea-Doo or Kawasaki OEM & race part.'}
             </Text>
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
@@ -426,7 +428,7 @@ export default function ShopScreen() {
         onClose={() => setFitmentModalOpen(false)}
       />
 
-      {/* Full Department & 89-Collection Directory Modal */}
+      {/* Full Department & Collection Directory Modal */}
       <Modal
         visible={deptsOpen}
         transparent
@@ -489,7 +491,7 @@ export default function ShopScreen() {
             <View style={styles.sheetHead}>
               <View>
                 <Text style={styles.sheetEyebrow}>AUTHORIZED DISTRIBUTOR</Text>
-                <Text style={styles.sheetTitle}>Browse by Brand (808 Live SKUs)</Text>
+                <Text style={styles.sheetTitle}>Browse by Brand</Text>
               </View>
               <Pressable onPress={() => setBrandsOpen(false)} style={styles.modalCloseBtn} hitSlop={6}>
                 <Ionicons name="close" size={20} color={COLORS.ink} />

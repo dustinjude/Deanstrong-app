@@ -1,46 +1,92 @@
 import { PwcPlatformSpec } from './pwcData';
 import { ProductSummary } from './shopify';
+import { SHOP_CONFIG } from '../theme/tokens';
+
+/**
+ * How sure the app is that a part fits the rider's ski.
+ *
+ * - `exact`: the store tagged the product `fit:<platform id>` (for example `fit:gp1800r-svho`).
+ *   This is the only status that says a part fits.
+ * - `likely`: the part's name and tags mention the rider's make/model. A guess, labelled as one.
+ * - `universal`: a general accessory or consumable with no model in its name.
+ * - `check`: made for another make/model, or nothing to go on.
+ * - `no-ski`: the rider hasn't added a ski yet.
+ */
+export type FitmentStatus = 'exact' | 'likely' | 'universal' | 'check' | 'no-ski';
 
 export interface FitmentResult {
-  status: 'exact' | 'universal' | 'check';
+  status: FitmentStatus;
   label: string;
   shortLabel: string;
   note: string;
 }
 
+/** Color family for a fitment badge. Only a store-confirmed fit is green. */
+export function fitmentTone(status: FitmentStatus): 'good' | 'neutral' | 'warn' {
+  if (status === 'exact') return 'good';
+  if (status === 'check') return 'warn';
+  return 'neutral';
+}
+
+/** Parts that the "parts for my ski" filter keeps: everything not flagged for another model. */
+export function passesSkiFilter(status: FitmentStatus): boolean {
+  return status === 'exact' || status === 'likely' || status === 'universal';
+}
+
+const CONFIRM_NOTE = `Matched from the part's name, not a fitment chart. Check the description or call ${SHOP_CONFIG.phoneDisplay} before ordering.`;
+
 export function evaluateFitment(
   product: Pick<ProductSummary, 'title' | 'handle' | 'tags' | 'vendor' | 'productType'>,
-  platform: PwcPlatformSpec,
+  platform: PwcPlatformSpec | null,
   skiYear?: string
 ): FitmentResult {
-  const hay = `${product.title} ${product.handle} ${product.productType} ${product.tags.join(' ')}`.toLowerCase();
+  if (!platform) {
+    return {
+      status: 'no-ski',
+      label: 'Add your ski to check fitment',
+      shortLabel: 'Check Fit',
+      note: 'Add your watercraft in the garage and the app will flag parts made for other models.',
+    };
+  }
+
+  const tags = product.tags.map((t) => t.toLowerCase().trim());
   const yearPrefix = skiYear ? `${skiYear} ` : '';
   const modelShort = platform.shortName || platform.name;
-  const compactModel =
-    platform.id === 'gp1800r-svho'
-      ? 'SVHO'
-      : platform.id === 'fx-svho'
-        ? 'FX SVHO'
-        : platform.id === 'seadoo-325'
-          ? '325'
-          : platform.id === 'seadoo-300'
-            ? '300'
-            : 'Yamaha HO';
+
+  // Store-confirmed fitment: an explicit fit:<platform-id> tag set by the Dean Strong team.
+  if (tags.includes(`fit:${platform.id}`)) {
+    return {
+      status: 'exact',
+      label: `Fits your ${yearPrefix}${modelShort}`,
+      shortLabel: 'Fits Your Ski',
+      note: `Dean Strong lists this part for the ${platform.name}.`,
+    };
+  }
+  if (tags.some((t) => t.startsWith('fit:'))) {
+    return {
+      status: 'check',
+      label: 'Listed for other models',
+      shortLabel: 'Other Models',
+      note: `Dean Strong lists this part for other models, not the ${platform.name}.`,
+    };
+  }
+
+  const hay = `${product.title} ${product.handle} ${product.productType} ${tags.join(' ')}`.toLowerCase();
 
   const isYamahaPart =
-    /\b(yamaha|svho|gp1800|gp1800r|fx\b|sho\b|fzr|fzs|vxr?|tr-1|1\.8l|1\.9l|ride|92038|6gn-|5gh-|6et-|superjet|160mm|155mm)\b/.test(
+    /\b(yamaha|waverunner|svho|gp1800|gp1800r|fx\b|sho\b|fzr|fzs|vxr?|tr-1|1\.8l|1\.9l|92038|6gn-|5gh-|6et-|superjet|160mm|155mm)\b/.test(
       hay
     );
+  const isKawiPart = /\b(kawasaki|ultra\s*310|ultra\s*300|ultra\s*310[rx]?|stx|sx-r|sxr|cr9ekb)\b/.test(hay);
+  // "300"/"325" alone also appear in Kawasaki Ultra 300/310 names, so they only count as Sea-Doo
+  // when the part isn't a Kawasaki part.
   const isSeaDooPart =
-    /\b(sea-doo|seadoo|rxp|rxt|gtx|gtr|gti|325|300|260|255|230|215|161mm|159mm|rotax|brp|ibr|spark(?![\s-]*plug)|1630|4-tec)\b/.test(
-      hay
-    );
-  const isKawiPart =
-    /\b(kawasaki|ultra\s*310|ultra\s*300|stx|sx-r|sxr|cr9ekb)\b/.test(hay);
+    /\b(sea-doo|seadoo|rxp|rxt|gtx|gtr|gti|rotax|brp|ibr|spark(?![\s-]*plug)|1630|4-tec|161mm|159mm)\b/.test(hay) ||
+    (!isKawiPart && /\b(325|300|260|255|230|215)\b/.test(hay));
 
-  // Only genuinely hull-agnostic accessories/consumables qualify as Universal Fit
+  // Only genuinely hull-agnostic accessories/consumables count as general parts.
   const isUniversalCategory =
-    /\b(grips|odi|thru-hull|connector|hat|apparel|merch|towel|lanyard|filter\s*\(|tool|motul|4t|oil|cleaning|flush|strainer)\b/.test(
+    /\b(grips|odi|thru-hull|connector|hat|apparel|shirt|merch|towel|lanyard|tool|motul|4t|oil|cleaning|flush|strainer)\b/.test(
       hay
     ) &&
     !isYamahaPart &&
@@ -50,11 +96,18 @@ export function evaluateFitment(
   if (isUniversalCategory) {
     return {
       status: 'universal',
-      label: 'Universal PWC Fit · Verified Hardware',
-      shortLabel: 'Universal Fit',
-      note: 'Universal fitment across performance watercraft builds.',
+      label: 'General PWC part · not model-specific',
+      shortLabel: 'General Part',
+      note: 'Not made for one model. Check sizes and specs in the description.',
     };
   }
+
+  const otherMake = (make: string) => ({
+    status: 'check' as const,
+    label: `Made for ${make} · not your ${modelShort}`,
+    shortLabel: `${make} Part`,
+    note: `This part's name points to ${make} models (your ski is a ${yearPrefix}${modelShort}).`,
+  });
 
   if (platform.make === 'Yamaha') {
     const isSvhoPlatform = platform.id === 'gp1800r-svho' || platform.id === 'fx-svho';
@@ -64,53 +117,38 @@ export function evaluateFitment(
       /\b(svho|gp1800r|supercharger|160mm)\b/.test(hay) && !/\bho\b/.test(hay);
     const partIsTwoStroke = /\b(br7hs|2t|800|951|superjet)\b/.test(hay) && !/\b1\.8l\b/.test(hay);
 
-    if (isSeaDooPart && !isYamahaPart) {
-      return {
-        status: 'check',
-        label: 'Fits Sea-Doo Models · Switch Ski to Match',
-        shortLabel: 'Sea-Doo Only',
-        note: `Designed for Sea-Doo hulls (active ski is ${yearPrefix}${modelShort}).`,
-      };
-    }
-    if (isKawiPart && !isYamahaPart) {
-      return {
-        status: 'check',
-        label: 'Fits Kawasaki Models · Switch Ski to Match',
-        shortLabel: 'Kawasaki Only',
-        note: `Designed for Kawasaki hulls (active ski is ${yearPrefix}${modelShort}).`,
-      };
-    }
+    if (isSeaDooPart && !isYamahaPart) return otherMake('Sea-Doo');
+    if (isKawiPart && !isYamahaPart) return otherMake('Kawasaki');
     if (partIsTwoStroke) {
       return {
         status: 'check',
-        label: '2-Stroke / SuperJet Spec · Verify Compatibility',
-        shortLabel: 'Verify 2T Spec',
-        note: `Designed for 2-stroke / SuperJet applications rather than 4-stroke ${modelShort}.`,
+        label: '2-stroke / SuperJet part · check fitment',
+        shortLabel: 'Check 2T Fit',
+        note: `Looks like a 2-stroke / SuperJet part rather than one for the 4-stroke ${modelShort}.`,
       };
     }
     if (isSvhoPlatform && partIsHoOnly) {
       return {
         status: 'check',
-        label: 'Fits Yamaha HO / Naturally Aspirated Models',
-        shortLabel: 'Yamaha HO Fit',
-        note: `Engineered for HO / TR-1 rather than supercharged ${modelShort}.`,
+        label: 'Made for Yamaha HO models · check fitment',
+        shortLabel: 'Yamaha HO Part',
+        note: `Looks like a part for naturally aspirated HO / TR-1 skis, not the supercharged ${modelShort}.`,
       };
     }
     if (!isSvhoPlatform && partIsSvhoOnly) {
       return {
         status: 'check',
-        label: 'Fits Yamaha SVHO Supercharged Models',
-        shortLabel: 'SVHO Only',
-        note: `Engineered for forced-induction SVHO models rather than ${modelShort}.`,
+        label: 'Made for Yamaha SVHO models · check fitment',
+        shortLabel: 'SVHO Part',
+        note: `Looks like a part for supercharged SVHO skis rather than the ${modelShort}.`,
       };
     }
-
     if (isYamahaPart) {
       return {
-        status: 'exact',
-        label: `Exact Fit for Your ${yearPrefix}${modelShort}`,
-        shortLabel: `Exact Fit · ${compactModel}`,
-        note: `Verified compatible with your ${yearPrefix}${platform.name}.`,
+        status: 'likely',
+        label: `Likely fits your ${yearPrefix}${modelShort} · confirm`,
+        shortLabel: 'Likely Fits',
+        note: CONFIRM_NOTE,
       };
     }
   }
@@ -121,72 +159,97 @@ export function evaluateFitment(
     const part300 = /\b300\b/.test(hay) && !part325;
     const partSpark = /\bspark\b(?![\s-]*plug)/.test(hay) && !/\b(325|300|1630)\b/.test(hay);
 
-    if (isYamahaPart && !isSeaDooPart) {
-      return {
-        status: 'check',
-        label: 'Fits Yamaha WaveRunners · Switch Ski to Match',
-        shortLabel: 'Yamaha Only',
-        note: `Designed for Yamaha hulls (active ski is ${yearPrefix}${modelShort}).`,
-      };
-    }
-    if (isKawiPart && !isSeaDooPart) {
-      return {
-        status: 'check',
-        label: 'Fits Kawasaki Models · Switch Ski to Match',
-        shortLabel: 'Kawasaki Only',
-        note: `Designed for Kawasaki hulls (active ski is ${yearPrefix}${modelShort}).`,
-      };
-    }
+    if (isYamahaPart && !isSeaDooPart) return otherMake('Yamaha');
+    if (isKawiPart && !isSeaDooPart) return otherMake('Kawasaki');
     if (partSpark) {
       return {
         status: 'check',
-        label: 'Fits Sea-Doo Spark · Verify 1630 Fitment',
-        shortLabel: 'Spark Only',
-        note: `Designed for Sea-Doo Spark hulls rather than ${modelShort}.`,
+        label: 'Made for Sea-Doo Spark · check fitment',
+        shortLabel: 'Spark Part',
+        note: `Looks like a part for the Sea-Doo Spark rather than the ${modelShort}.`,
       };
     }
     if (is325Platform && part300) {
       return {
         status: 'check',
-        label: 'Fits Sea-Doo 300 Models (Verify 325 Clearance)',
-        shortLabel: 'Sea-Doo 300 Fit',
-        note: 'Standard RXP/RXT 300 hardware — verify 325 brace/hose clearance.',
+        label: 'Made for Sea-Doo 300 · check 325 fitment',
+        shortLabel: 'Sea-Doo 300 Part',
+        note: 'Named for the RXP/RXT 300. Ask the shop whether it fits the 325.',
       };
     }
     if (!is325Platform && part325) {
       return {
         status: 'check',
-        label: 'Fits Sea-Doo 325 Models Only',
-        shortLabel: 'Sea-Doo 325 Fit',
-        note: 'Engineered specifically for 2024+ Sea-Doo 325 hulls.',
+        label: 'Made for Sea-Doo 325 · check fitment',
+        shortLabel: 'Sea-Doo 325 Part',
+        note: 'Named for the 2024+ Sea-Doo 325 models.',
       };
     }
-
     if (isSeaDooPart) {
       return {
-        status: 'exact',
-        label: `Exact Fit for Your ${yearPrefix}${modelShort}`,
-        shortLabel: `Exact Fit · ${compactModel}`,
-        note: `Verified compatible with your ${yearPrefix}${platform.name}.`,
+        status: 'likely',
+        label: `Likely fits your ${yearPrefix}${modelShort} · confirm`,
+        shortLabel: 'Likely Fits',
+        note: CONFIRM_NOTE,
       };
     }
   }
 
-  // Strict fallback: unrecognized parts require verification instead of passing Exact Fit Only
+  if (platform.make === 'Kawasaki') {
+    if (isYamahaPart && !isKawiPart) return otherMake('Yamaha');
+    if (isSeaDooPart && !isKawiPart) return otherMake('Sea-Doo');
+    if (isKawiPart) {
+      return {
+        status: 'likely',
+        label: `Likely fits your ${yearPrefix}${modelShort} · confirm`,
+        shortLabel: 'Likely Fits',
+        note: CONFIRM_NOTE,
+      };
+    }
+  }
+
   return {
     status: 'check',
-    label: `Verify Fitment · Check ${compactModel} Specs`,
-    shortLabel: 'Verify Fit',
-    note: 'Tap for complete specifications or call Winter Park Tech Line (689-205-7753) to confirm fitment.',
+    label: 'Check fitment for your ski',
+    shortLabel: 'Check Fit',
+    note: `The part's name doesn't say which skis it fits. Check the description or call ${SHOP_CONFIG.phoneDisplay}.`,
   };
 }
 
+export type FulfillmentKind = 'bench' | 'service' | 'ship';
+
+/**
+ * How a product reaches the rider, in the store's own words:
+ * - 'bench': a Dean's Team ECU service; the rider sends their ECU to the Winter Park bench.
+ *   The Yamaha reflash listings say it ships back within a day of arrival; the Sea-Doo 325
+ *   unlock listing says 5–7 days.
+ * - 'service': another brand's service (for example RIVA's mail-in override); the part page
+ *   explains where it goes.
+ * - 'ship': everything else. The store's shipping policy says processing is generally
+ *   3–5 business days. Checkout offers shipping only (no in-store pickup locations).
+ */
 export function getFulfillmentTag(
   product: Pick<ProductSummary, 'title' | 'productType' | 'handle'>
-): { label: string; isEcu: boolean } {
-  const txt = `${product.title} ${product.productType} ${product.handle}`.toLowerCase();
-  if (/\b(ecu|reflash|tune|unlock)\b/.test(txt)) {
-    return { label: 'Same-Day Winter Park Bench Flash', isEcu: true };
+): { label: string; kind: FulfillmentKind; isEcu: boolean } {
+  const title = product.title.toLowerCase();
+  const txt = `${title} ${product.productType} ${product.handle}`.toLowerCase();
+  const deansTeam = /dean['’]?s team|deans-team/.test(txt);
+  // "Complete" ECU listings are new, pre-flashed units that ship like any other part.
+  if (deansTeam && /\b(reflash|unlock|tune)\b/.test(txt) && !/\bcomplete\b/.test(title)) {
+    const label = /sea-?doo/.test(txt)
+      ? 'Mail-in ECU service · about 5–7 days once it arrives'
+      : /\breflash\b/.test(txt)
+        ? 'Mail-in ECU service · back within a day of arrival'
+        : 'Mail-in ECU service · ship your ECU to Winter Park';
+    return { label, kind: 'bench', isEcu: true };
   }
-  return { label: 'Ships Today · Winter Park, FL', isEcu: false };
+  if (/\bservice\b/.test(txt)) {
+    return { label: 'Service · see the details for how it works', kind: 'service', isEcu: false };
+  }
+  return { label: 'Usually ships in 3–5 business days', kind: 'ship', isEcu: false };
+}
+
+/** "+7.5 MPH" gain claims are typical results, so they're shown as estimates. */
+export function formatGainLabel(label: string): string {
+  return /^\+/.test(label.trim()) ? `Est. ${label.trim()}` : label;
 }

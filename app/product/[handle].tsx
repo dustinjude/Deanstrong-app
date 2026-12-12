@@ -23,9 +23,9 @@ import {
   computeStrongPointsForAmount,
   formatMoney,
 } from '../../src/lib/pricing';
-import { evaluateFitment, getFulfillmentTag } from '../../src/lib/fitment';
+import { evaluateFitment, fitmentTone, getFulfillmentTag } from '../../src/lib/fitment';
 import { BRAND_IMAGES } from '../../src/lib/storeCatalog';
-import { useAppState } from '../../src/context/AppStateContext';
+import { EcuHandOff, useAppState } from '../../src/context/AppStateContext';
 
 function formatSpecDescription(raw: string): string {
   return raw
@@ -55,8 +55,10 @@ export default function ProductDetailScreen() {
 
   const [product, setProduct] = useState<ProductSummary | null>(null);
   const [selectedVariantId, setSelectedVariantId] = useState<string>('');
-  const [fulfillMode, setFulfillMode] = useState<'ship' | 'bench'>('ship');
+  const [ecuHandOff, setEcuHandOff] = useState<EcuHandOff>('mail-in');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [addedBanner, setAddedBanner] = useState(false);
   const [qty, setQty] = useState(1);
@@ -68,6 +70,7 @@ export default function ProductDetailScreen() {
     let alive = true;
     if (!handle) return;
     setLoading(true);
+    setLoadError(false);
     fetchProductByHandle(decodeURIComponent(handle))
       .then((res) => {
         if (!alive) return;
@@ -75,7 +78,11 @@ export default function ProductDetailScreen() {
         setSelectedVariantId(res?.primaryVariantId || res?.variants[0]?.id || '');
       })
       .catch(() => {
-        if (alive) setProduct(null);
+        // Offline or the store didn't answer: say so instead of "not found".
+        if (alive) {
+          setProduct(null);
+          setLoadError(true);
+        }
       })
       .finally(() => {
         if (alive) setLoading(false);
@@ -83,7 +90,7 @@ export default function ProductDetailScreen() {
     return () => {
       alive = false;
     };
-  }, [handle]);
+  }, [handle, reloadKey]);
 
   const activeVariant =
     product?.variants.find((v) => v.id === selectedVariantId) || product?.variants[0];
@@ -100,7 +107,8 @@ export default function ProductDetailScreen() {
   const allSameVariantPrice =
     !product || new Set(product.variants.map((v) => Number(v.price.amount).toFixed(2))).size <= 1;
 
-  const fitment = product ? evaluateFitment(product, activePlatform, activeSki.year) : null;
+  const fitment = product ? evaluateFitment(product, activePlatform, activeSki?.year) : null;
+  const fitTone = fitment ? fitmentTone(fitment.status) : 'neutral';
   const fulfillment = product ? getFulfillmentTag(product) : null;
 
   const gallery = useMemo(() => {
@@ -122,8 +130,13 @@ export default function ProductDetailScreen() {
 
   const handleAdd = async () => {
     if (!product || !activeVariant || !activeVariant.availableForSale) return;
-    await addProductToCart(product, activeVariant.id, qty, fulfillMode);
-    setAddedBanner(true);
+    const ok = await addProductToCart(
+      product,
+      activeVariant.id,
+      qty,
+      fulfillment?.kind === 'bench' ? ecuHandOff : undefined
+    );
+    if (ok) setAddedBanner(true);
   };
 
   const handleDealerQuickAdd = () => {
@@ -186,6 +199,15 @@ export default function ProductDetailScreen() {
           <View style={styles.center}>
             <ActivityIndicator size="large" color={COLORS.red} />
             <Text style={styles.loadingText}>Loading live deanstrong.cc part…</Text>
+          </View>
+        ) : !product && loadError ? (
+          <View style={styles.center}>
+            <Ionicons name="cloud-offline-outline" size={34} color={COLORS.muted} />
+            <Text style={styles.emptyTitle}>Couldn&apos;t load this part</Text>
+            <Text style={styles.loadingText}>Check your connection and try again.</Text>
+            <Pressable onPress={() => setReloadKey((k) => k + 1)} style={styles.backBtn}>
+              <Text style={styles.backText}>Try Again</Text>
+            </Pressable>
           </View>
         ) : !product ? (
           <View style={styles.center}>
@@ -299,30 +321,26 @@ export default function ProductDetailScreen() {
                   <View
                     style={[
                       styles.fitBanner,
-                      fitment.status === 'exact'
-                        ? styles.fitExact
-                        : fitment.status === 'universal'
-                          ? styles.fitUni
-                          : styles.fitCheck,
+                      fitTone === 'good' ? styles.fitExact : fitTone === 'neutral' ? styles.fitUni : styles.fitCheck,
                     ]}
                   >
                     <Ionicons
-                      name={fitment.status === 'check' ? 'information-circle' : 'checkmark-circle'}
-                      size={18}
-                      color={
-                        fitment.status === 'exact'
-                          ? COLORS.green
-                          : fitment.status === 'universal'
-                            ? COLORS.navy
-                            : COLORS.amber
+                      name={
+                        fitTone === 'good'
+                          ? 'checkmark-circle'
+                          : fitTone === 'neutral'
+                            ? 'help-circle-outline'
+                            : 'information-circle'
                       }
+                      size={18}
+                      color={fitTone === 'good' ? COLORS.green : fitTone === 'neutral' ? COLORS.navy : COLORS.amber}
                     />
                     <View style={{ flex: 1 }}>
                       <Text
                         style={[
                           styles.fitTitle,
-                          fitment.status === 'universal' && { color: COLORS.navy },
-                          fitment.status === 'check' && { color: COLORS.amberDark },
+                          fitTone === 'neutral' && { color: COLORS.navy },
+                          fitTone === 'warn' && { color: COLORS.amberDark },
                         ]}
                       >
                         {fitment.label}
@@ -358,59 +376,53 @@ export default function ProductDetailScreen() {
                   )}
                   <Text style={styles.ptsBadge}>
                     {isDealerDiscounted
-                      ? 'Wholesale Dealer Net Pricing (retail points excluded)'
-                      : `Earn +${pts.toLocaleString('en-US')} Strong Points (Store Credit)`}
+                      ? 'Dealer price preview · checkout charges retail; the shop confirms dealer pricing on your invoice'
+                      : `Earns about +${pts.toLocaleString('en-US')} Strong Points on your deanstrong.cc account`}
                   </Text>
                   <View style={styles.stockRow}>
                     <View style={[styles.stockDot, !inStock && { backgroundColor: COLORS.red }]} />
                     <Text style={styles.stockText}>
-                      {inStock ? 'In stock · ships same day from Winter Park' : 'Out of stock · ask our tech line for an ETA'}
+                      {inStock
+                        ? `Available · ${fulfillment?.label ?? 'Usually ships in 3–5 business days'}`
+                        : 'Sold out online · call the shop for an ETA'}
                     </Text>
                   </View>
                 </View>
 
-                {fulfillment ? (
-                  <View style={styles.fulfillChoiceRow}>
-                    <Pressable
-                      onPress={() => setFulfillMode('ship')}
-                      style={[
-                        styles.fulfillChoiceBtn,
-                        fulfillMode === 'ship' && styles.fulfillChoiceBtnActive,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.fulfillChoiceTitle,
-                          fulfillMode === 'ship' && styles.fulfillChoiceTitleActive,
-                        ]}
-                      >
-                        SHIP DIRECT
-                      </Text>
-                      <Text style={styles.fulfillChoiceSub}>
-                        {fulfillment.isEcu ? 'Insured Return' : 'Ships Today · Winter Park'}
-                      </Text>
-                    </Pressable>
-
-                    <Pressable
-                      onPress={() => setFulfillMode('bench')}
-                      style={[
-                        styles.fulfillChoiceBtn,
-                        fulfillMode === 'bench' && styles.fulfillChoiceBtnActive,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.fulfillChoiceTitle,
-                          fulfillMode === 'bench' && styles.fulfillChoiceTitleActive,
-                        ]}
-                      >
-                        WINTER PARK BENCH
-                      </Text>
-                      <Text style={styles.fulfillChoiceSub}>
-                        {fulfillment.isEcu ? 'Same-Day Bench Flash' : 'Winter Park Pickup'}
-                      </Text>
-                    </Pressable>
-                  </View>
+                {fulfillment?.kind === 'bench' ? (
+                  <>
+                    <View style={styles.fulfillChoiceRow}>
+                      {(
+                        [
+                          { mode: 'mail-in', title: 'MAIL IN MY ECU', sub: 'Ship it to the Winter Park bench' },
+                          { mode: 'drop-off', title: 'DROP IT OFF', sub: 'At the Winter Park shop' },
+                        ] as const
+                      ).map((opt) => {
+                        const active = ecuHandOff === opt.mode;
+                        return (
+                          <Pressable
+                            key={opt.mode}
+                            onPress={() => setEcuHandOff(opt.mode)}
+                            style={[styles.fulfillChoiceBtn, active && styles.fulfillChoiceBtnActive]}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected: active }}
+                          >
+                            <Text
+                              style={[styles.fulfillChoiceTitle, active && styles.fulfillChoiceTitleActive]}
+                            >
+                              {opt.title}
+                            </Text>
+                            <Text style={styles.fulfillChoiceSub}>{opt.sub}</Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    <Text style={styles.fitNote}>
+                      Your choice is added to the order as a note for the bench. Shipping your ECU
+                      to us: {SHOP_CONFIG.shopAddress}, with your order number on the box. Drop-offs:
+                      call {SHOP_CONFIG.phoneDisplay} first.
+                    </Text>
+                  </>
                 ) : null}
 
                 {product.variants.length > 1 ? (

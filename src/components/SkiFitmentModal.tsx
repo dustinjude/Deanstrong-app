@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal,
   Platform,
@@ -19,9 +19,18 @@ import { PWC_PLATFORMS } from '../lib/pwcData';
 interface SkiFitmentModalProps {
   visible: boolean;
   onClose: () => void;
+  /** Shown on first launch: explains why the app asks for the rider's ski. */
+  firstRun?: boolean;
+  /** Open straight into the add form (the Garage "Add Ski" button). */
+  startAdding?: boolean;
 }
 
-export function SkiFitmentModal({ visible, onClose }: SkiFitmentModalProps) {
+export function SkiFitmentModal({
+  visible,
+  onClose,
+  firstRun = false,
+  startAdding = false,
+}: SkiFitmentModalProps) {
   const router = useRouter();
   const {
     skis,
@@ -35,9 +44,18 @@ export function SkiFitmentModal({ visible, onClose }: SkiFitmentModalProps) {
 
   const [addingQuickSki, setAddingQuickSki] = useState(false);
   const [quickNickname, setQuickNickname] = useState('');
-  const [quickPlatformId, setQuickPlatformId] = useState(PWC_PLATFORMS[0].id);
-  const [quickYear, setQuickYear] = useState('2025');
-  const [quickHours, setQuickHours] = useState('20');
+  const [quickPlatformId, setQuickPlatformId] = useState<string | null>(null);
+  const [quickYear, setQuickYear] = useState('');
+  const [quickHours, setQuickHours] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+
+  // With no ski saved yet, go straight to the add form.
+  const showAddForm = addingQuickSki || skis.length === 0;
+
+  useEffect(() => {
+    if (!visible) setFormError(null);
+    else if (startAdding) setAddingQuickSki(true);
+  }, [visible, startAdding]);
 
   const handleClose = () => {
     setAddingQuickSki(false);
@@ -45,16 +63,30 @@ export function SkiFitmentModal({ visible, onClose }: SkiFitmentModalProps) {
   };
 
   const handleQuickAddSki = () => {
-    const plat = PWC_PLATFORMS.find((p) => p.id === quickPlatformId) || PWC_PLATFORMS[0];
+    const plat = PWC_PLATFORMS.find((p) => p.id === quickPlatformId);
+    if (!plat) {
+      setFormError('Pick your watercraft model.');
+      return;
+    }
+    const year = quickYear.replace(/\D/g, '').slice(0, 4);
+    const maxYear = new Date().getFullYear() + 1;
+    if (year && (Number(year) < 1990 || Number(year) > maxYear)) {
+      setFormError(`Enter a model year between 1990 and ${maxYear}, or leave it blank.`);
+      return;
+    }
     addSki({
-      nickname: quickNickname.trim() || `${quickYear || '2025'} ${plat.make}`,
-      platformId: quickPlatformId,
-      year: quickYear.trim() || '2025',
+      nickname: quickNickname.trim() || plat.shortName,
+      platformId: plat.id,
+      year,
       engineHours: Math.max(0, Number(quickHours) || 0),
-      ecuStage: 'Stock / Stage 1 Ready',
-      mods: ['Fitment Profile Active'],
+      ecuStage: '',
+      mods: [],
     });
     setQuickNickname('');
+    setQuickPlatformId(null);
+    setQuickYear('');
+    setQuickHours('');
+    setFormError(null);
     handleClose();
   };
 
@@ -70,9 +102,13 @@ export function SkiFitmentModal({ visible, onClose }: SkiFitmentModalProps) {
           <View style={styles.modalHandle} />
           <View style={styles.modalHeadRow}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.modalTitle}>Select Your Watercraft</Text>
+              <Text style={styles.modalTitle}>
+                {skis.length === 0 ? 'Add Your Watercraft' : 'Select Your Watercraft'}
+              </Text>
               <Text style={styles.modalSub}>
-                Verified Exact-Fit badges update immediately across Shop
+                {firstRun
+                  ? 'Optional. The shop flags parts made for other models, and GPS runs are saved to this ski. Skip to browse everything.'
+                  : 'The shop flags parts made for other models. Always confirm fitment before ordering.'}
               </Text>
             </View>
             <Pressable
@@ -85,27 +121,29 @@ export function SkiFitmentModal({ visible, onClose }: SkiFitmentModalProps) {
             </Pressable>
           </View>
 
-          <View style={styles.filterToggleRow}>
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.filterToggleTitle}>Exact-Fit Shop Filter</Text>
-              <Text style={styles.filterToggleSub}>
-                Synced with Shop filter pill · hides non-matching hulls for {activeSki.nickname}
-              </Text>
+          {activeSki && !showAddForm ? (
+            <View style={styles.filterToggleRow}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.filterToggleTitle}>Shop: Hide Other Models</Text>
+                <Text style={styles.filterToggleSub}>
+                  Hides parts whose names point to other models. Same as the My Ski pill in Shop.
+                </Text>
+              </View>
+              <Switch
+                value={filterByActiveSki}
+                onValueChange={setFilterByActiveSki}
+                trackColor={{ false: COLORS.borderStrong, true: COLORS.green }}
+                thumbColor={COLORS.white}
+              />
             </View>
-            <Switch
-              value={filterByActiveSki}
-              onValueChange={setFilterByActiveSki}
-              trackColor={{ false: COLORS.borderStrong, true: COLORS.green }}
-              thumbColor={COLORS.white}
-            />
-          </View>
+          ) : null}
 
-          {!addingQuickSki ? (
+          {!showAddForm ? (
             <>
               <ScrollView style={styles.skiListScroll} contentContainerStyle={styles.skiList}>
                 {skis.map((ski) => {
-                  const selected = ski.id === activeSki.id;
-                  const plat = PWC_PLATFORMS.find((p) => p.id === ski.platformId) || PWC_PLATFORMS[0];
+                  const selected = ski.id === activeSki?.id;
+                  const plat = PWC_PLATFORMS.find((p) => p.id === ski.platformId);
                   return (
                     <Pressable
                       key={ski.id}
@@ -121,7 +159,7 @@ export function SkiFitmentModal({ visible, onClose }: SkiFitmentModalProps) {
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <View style={styles.skiOptionTop}>
                           <Text style={styles.skiOptionName} numberOfLines={2}>
-                            {ski.year} {ski.nickname}
+                            {[ski.year, ski.nickname].filter(Boolean).join(' ')}
                           </Text>
                           {selected ? (
                             <View style={styles.selectedPill}>
@@ -130,7 +168,9 @@ export function SkiFitmentModal({ visible, onClose }: SkiFitmentModalProps) {
                           ) : null}
                         </View>
                         <Text style={styles.skiOptionSub} numberOfLines={2}>
-                          {plat.name} · {ski.engineHours}h · {ski.ecuStage}
+                          {[plat?.name ?? 'Unknown model', `${ski.engineHours}h`, ski.ecuStage]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </Text>
                       </View>
                     </Pressable>
@@ -160,16 +200,7 @@ export function SkiFitmentModal({ visible, onClose }: SkiFitmentModalProps) {
             </>
           ) : (
             <View style={styles.quickAddForm}>
-              <Text style={styles.inputLabel}>Ski Nickname</Text>
-              <TextInput
-                value={quickNickname}
-                onChangeText={setQuickNickname}
-                placeholder="e.g. Lake Butler SVHO"
-                placeholderTextColor={COLORS.muted}
-                style={styles.formInput}
-              />
-
-              <Text style={styles.inputLabel}>Hull Platform</Text>
+              <Text style={styles.inputLabel}>Model *</Text>
               <ScrollView
                 horizontal
                 showsHorizontalScrollIndicator={false}
@@ -180,7 +211,12 @@ export function SkiFitmentModal({ visible, onClose }: SkiFitmentModalProps) {
                   return (
                     <Pressable
                       key={p.id}
-                      onPress={() => setQuickPlatformId(p.id)}
+                      onPress={() => {
+                        setQuickPlatformId(p.id);
+                        setFormError(null);
+                      }}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected: active }}
                       style={[styles.platChip, active && styles.platChipActive]}
                     >
                       <Text style={[styles.platChipText, active && styles.platChipTextActive]}>
@@ -191,33 +227,52 @@ export function SkiFitmentModal({ visible, onClose }: SkiFitmentModalProps) {
                 })}
               </ScrollView>
 
+              <Text style={styles.inputLabel}>Nickname (optional)</Text>
+              <TextInput
+                value={quickNickname}
+                onChangeText={setQuickNickname}
+                placeholder="e.g. Lake Butler SVHO"
+                placeholderTextColor={COLORS.muted}
+                style={styles.formInput}
+              />
+
               <View style={styles.twoCol}>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.inputLabel}>Year</Text>
+                  <Text style={styles.inputLabel}>Model Year</Text>
                   <TextInput
                     value={quickYear}
-                    onChangeText={setQuickYear}
-                    keyboardType="numeric"
+                    onChangeText={(t) => setQuickYear(t.replace(/\D/g, '').slice(0, 4))}
+                    keyboardType="number-pad"
+                    placeholder="e.g. 2024"
+                    placeholderTextColor={COLORS.muted}
+                    maxLength={4}
                     style={styles.formInput}
                   />
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
-                  <Text style={styles.inputLabel}>Hours</Text>
+                  <Text style={styles.inputLabel}>Engine Hours</Text>
                   <TextInput
                     value={quickHours}
-                    onChangeText={setQuickHours}
-                    keyboardType="numeric"
+                    onChangeText={(t) => setQuickHours(t.replace(/[^\d.]/g, ''))}
+                    keyboardType="decimal-pad"
+                    placeholder="e.g. 45"
+                    placeholderTextColor={COLORS.muted}
                     style={styles.formInput}
                   />
                 </View>
               </View>
 
+              {formError ? <Text style={styles.formError}>{formError}</Text> : null}
+
               <View style={styles.modalFooterBtns}>
-                <Pressable onPress={() => setAddingQuickSki(false)} style={styles.addNewBtn}>
-                  <Text style={styles.addNewText}>Back</Text>
+                <Pressable
+                  onPress={() => (skis.length === 0 ? handleClose() : setAddingQuickSki(false))}
+                  style={styles.addNewBtn}
+                >
+                  <Text style={styles.addNewText}>{skis.length === 0 ? 'Skip for Now' : 'Back'}</Text>
                 </Pressable>
                 <Pressable onPress={handleQuickAddSki} style={styles.saveQuickBtn}>
-                  <Text style={styles.openGarageText}>Save &amp; Select</Text>
+                  <Text style={styles.openGarageText}>Save Ski</Text>
                 </Pressable>
               </View>
             </View>
@@ -423,6 +478,12 @@ const styles = StyleSheet.create({
   },
   quickAddForm: {
     gap: 8,
+  },
+  formError: {
+    color: COLORS.red,
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    fontWeight: '700',
   },
   inputLabel: {
     color: COLORS.inkSoft,

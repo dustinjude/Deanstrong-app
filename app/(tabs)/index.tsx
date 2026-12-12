@@ -19,7 +19,7 @@ import { CARD_SHADOW, COLORS, FONTS, RADIUS, SHOP_CONFIG } from '../../src/theme
 import { CommandHeader } from '../../src/components/CommandHeader';
 import { SkiFitmentModal } from '../../src/components/SkiFitmentModal';
 import { PartCard } from '../../src/components/PartCard';
-import { useAppState } from '../../src/context/AppStateContext';
+import { skiLabel, useAppState } from '../../src/context/AppStateContext';
 import { fetchCollectionProducts, ProductSummary } from '../../src/lib/shopify';
 import {
   AUTHORIZED_BRANDS,
@@ -31,7 +31,6 @@ import {
   WINNERS_CIRCLE_CARDS,
 } from '../../src/lib/storeCatalog';
 import { computeDealerNet, formatMoney } from '../../src/lib/pricing';
-import { getRewardsProgress } from '../../src/lib/rewards';
 
 function isWinterParkOpenNow(): { open: boolean; label: string } {
   try {
@@ -48,12 +47,13 @@ function isWinterParkOpenNow(): { open: boolean; label: string } {
     const minute = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
     const isWeekday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'].includes(weekday);
     const mins = hour * 60 + minute;
-    const open = isWeekday && mins >= 9 * 60 && mins < 17 * 60 + 30;
+    // Hours as listed on deanstrong.cc: Mon–Fri, 9am–6pm Eastern.
+    const open = isWeekday && mins >= 9 * 60 && mins < 18 * 60;
     return open
       ? { open: true, label: 'Open Now' }
-      : { open: false, label: 'Mon–Fri 9–5:30 ET' };
+      : { open: false, label: 'Mon–Fri 9am–6pm ET' };
   } catch {
-    return { open: true, label: 'Mon–Fri 9–5:30 ET' };
+    return { open: false, label: 'Mon–Fri 9am–6pm ET' };
   }
 }
 
@@ -71,9 +71,12 @@ const DEPT_ICONS: Record<string, keyof typeof Ionicons.glyphMap> = {
 export default function HomeScreen() {
   const router = useRouter();
   const {
+    hydrated,
+    skis,
+    skiPromptSeen,
+    markSkiPromptSeen,
     activeSki,
     activePlatform,
-    pointsBalance,
     dealerEnabled,
     buildList,
     requestShopFilter,
@@ -81,6 +84,16 @@ export default function HomeScreen() {
   } = useAppState();
 
   const [fitmentModalOpen, setFitmentModalOpen] = useState(false);
+  const [firstRunPrompt, setFirstRunPrompt] = useState(false);
+
+  // First launch: offer (not force) the ski picker once.
+  useEffect(() => {
+    if (hydrated && !skiPromptSeen && skis.length === 0) {
+      setFirstRunPrompt(true);
+      setFitmentModalOpen(true);
+      markSkiPromptSeen();
+    }
+  }, [hydrated, skiPromptSeen, skis.length, markSkiPromptSeen]);
   const [shopModalOpen, setShopModalOpen] = useState(false);
   const [featuredParts, setFeaturedParts] = useState<ProductSummary[]>([]);
   const [newArrivals, setNewArrivals] = useState<ProductSummary[]>([]);
@@ -128,7 +141,6 @@ export default function HomeScreen() {
     router.push('/(tabs)/shop');
   };
 
-  const rewardsTier = getRewardsProgress(pointsBalance);
   const shopHours = isWinterParkOpenNow();
 
   return (
@@ -159,14 +171,16 @@ export default function HomeScreen() {
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.mySkiTitle} numberOfLines={1}>
-              {activeSki.year} {activeSki.nickname}
+              {activeSki ? skiLabel(activeSki) : 'Add your ski'}
             </Text>
             <Text style={styles.mySkiSub} numberOfLines={2}>
-              {activePlatform.name} · {activeSki.ecuStage}
+              {activePlatform
+                ? [activePlatform.name, activeSki?.ecuStage].filter(Boolean).join(' · ')
+                : 'Flag parts made for other models and save GPS runs to your ski'}
             </Text>
           </View>
           <View style={styles.mySkiChangePill}>
-            <Text style={styles.mySkiChangeTxt}>Change</Text>
+            <Text style={styles.mySkiChangeTxt}>{activeSki ? 'Change' : 'Add'}</Text>
             <Ionicons name="chevron-down" size={13} color={COLORS.white} />
           </View>
         </Pressable>
@@ -189,14 +203,14 @@ export default function HomeScreen() {
           <View style={styles.heroBodyBand}>
             <View style={styles.heroRuleRow}>
               <View style={styles.heroRuleRed} />
-              <Text style={styles.heroEyebrow}>DEAN STRONG · WINTER PARK, FL · EST. 1995</Text>
+              <Text style={styles.heroEyebrow}>DEAN STRONG · WINTER PARK, FL</Text>
             </View>
             <Text style={styles.heroTitle}>
               CHAMPIONSHIP ECU REFLASHES &amp; OEM+ PWC HARDWARE
             </Text>
             <Text style={styles.heroBody}>
-              Eight Pro Stock World Championships built out of our Winter Park bench. Authorized
-              dealer for RIVA, Worx, Solas, Fizzle, Molnar, FuelTech &amp; genuine OEM hardware.
+              Eight Pro Stock World Championships built out of one Winter Park shop. Authorized
+              distributor for RIVA, Worx, Solas, Fizzle, Molnar &amp; OEM factory hardware.
             </Text>
 
             <View style={styles.heroCtaRow}>
@@ -296,8 +310,8 @@ export default function HomeScreen() {
               <View style={[styles.toolIconBox, { backgroundColor: COLORS.redSoft }]}>
                 <Ionicons name="hardware-chip" size={18} color={COLORS.red} />
               </View>
-              <Text style={styles.toolTitle} numberOfLines={1}>4-Digit ECU Vault</Text>
-              <Text style={styles.toolSub} numberOfLines={2}>Tune specs &amp; mail-in sheet</Text>
+              <Text style={styles.toolTitle} numberOfLines={1}>My ECU Codes</Text>
+              <Text style={styles.toolSub} numberOfLines={2}>Save your code &amp; mail-in sheet</Text>
             </Pressable>
 
             <Pressable
@@ -315,10 +329,10 @@ export default function HomeScreen() {
                 />
               </View>
               <Text style={styles.toolTitle} numberOfLines={1}>
-                {dealerEnabled ? 'Dealer Workbench' : `${pointsBalance.toLocaleString('en-US')} Strong Pts`}
+                {dealerEnabled ? 'Dealer Workbench' : 'Strong Points'}
               </Text>
               <Text style={styles.toolSub} numberOfLines={2}>
-                {dealerEnabled ? 'PO quick-order & net pricing' : `${rewardsTier.tier.name} · 50k = Free Reflash`}
+                {dealerEnabled ? 'PO quick-order & net pricing' : '5 pts per $1 · rewards on deanstrong.cc'}
               </Text>
             </Pressable>
           </View>
@@ -359,7 +373,7 @@ export default function HomeScreen() {
         <View style={styles.sectionPad}>
           <View style={styles.sectionHeadInline}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.sectionEyebrow}>808 LIVE PARTS · 89 COLLECTIONS</Text>
+              <Text style={styles.sectionEyebrow}>LIVE DEANSTRONG.CC CATALOG</Text>
               <Text style={styles.sectionTitle}>Shop by Department</Text>
             </View>
             <Pressable onPress={() => openCollectionInShop('all', 'All Store Parts')} hitSlop={6} style={{ flexShrink: 0 }}>
@@ -646,7 +660,11 @@ export default function HomeScreen() {
 
       <SkiFitmentModal
         visible={fitmentModalOpen}
-        onClose={() => setFitmentModalOpen(false)}
+        firstRun={firstRunPrompt}
+        onClose={() => {
+          setFitmentModalOpen(false);
+          setFirstRunPrompt(false);
+        }}
       />
 
       {/* Winter Park Shop Info Modal */}
@@ -682,7 +700,7 @@ export default function HomeScreen() {
               <View style={styles.shopInfoRow}>
                 <Ionicons name="time-outline" size={16} color={COLORS.navy} />
                 <Text style={styles.shopInfoLine}>
-                  Mon–Fri 9:00 AM – 5:30 PM ET · {shopHours.open ? 'Open now' : 'Closed now'}
+                  Mon–Fri 9:00 AM – 6:00 PM ET · {shopHours.open ? 'Open now' : 'Closed now'}
                 </Text>
               </View>
               <View style={styles.shopInfoRow}>

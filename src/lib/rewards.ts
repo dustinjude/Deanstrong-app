@@ -1,129 +1,25 @@
-export interface RewardOption {
-  id: string;
-  category: 'inhouse' | 'credit';
+/**
+ * Strong Points, as deanstrong.cc runs the program: 5 points per $1 on retail orders and
+ * 250 welcome points for creating a free website account. The balance and reward claims
+ * live on the website account, which the app can't read yet, so the app only explains the
+ * program and links to it.
+ */
+export const STRONG_POINTS_PER_DOLLAR = 5;
+export const STRONG_POINTS_WELCOME_BONUS = 250;
+
+export interface RewardMilestone {
+  points: number;
   title: string;
-  pointsCost: number;
-  storeValueLabel: string;
-  badge: string;
-  note: string;
 }
 
-export const STRONG_POINTS_CATALOG: RewardOption[] = [
-  {
-    id: 'hat',
-    category: 'inhouse',
-    title: "Free Dean's Team Hat",
-    pointsCost: 1250,
-    storeValueLabel: '$15 Store Value',
-    badge: '+20% Value',
-    note: 'Snapback or Pro Strapback shipped free with your next parts order or ECU return.',
-  },
-  {
-    id: 'speed-tune',
-    category: 'inhouse',
-    title: 'Free Speed Limit Tune',
-    pointsCost: 15000,
-    storeValueLabel: '$160 Store Value',
-    badge: 'In-House Tune',
-    note: "Dean's Team 'Speed Limit Control' Yamaha ECU Performance Tune completely free.",
-  },
-  {
-    id: 'half-flash',
-    category: 'inhouse',
-    title: '$275 Off $550 ECU Reflash',
-    pointsCost: 25000,
-    storeValueLabel: '50% Off Flash',
-    badge: 'Store Credit',
-    note: '$275 Store Credit toward any $550 Yamaha SVHO / SHO / HO Level 1–6 Championship Reflash.',
-  },
-  {
-    id: 'free-flash',
-    category: 'inhouse',
-    title: 'FREE $550 ECU Reflash',
-    pointsCost: 50000,
-    storeValueLabel: '$550 Store Value',
-    badge: 'Apex Reward',
-    note: '100% free Championship Yamaha ECU Reflash (custom bench-calibrated to your ski).',
-  },
-  {
-    id: 'credit-10',
-    category: 'credit',
-    title: '$10 Store Credit',
-    pointsCost: 1000,
-    storeValueLabel: 'Orders $100+',
-    badge: '10% MAP Max',
-    note: 'Single-use store credit code for $10 off any eligible $100+ parts, kit, or OEM order.',
-  },
-  {
-    id: 'credit-25',
-    category: 'credit',
-    title: '$25 Store Credit',
-    pointsCost: 2500,
-    storeValueLabel: 'Orders $250+',
-    badge: '10% MAP Max',
-    note: 'Single-use store credit code for $25 off any eligible $250+ parts, intake, or prop order.',
-  },
-  {
-    id: 'credit-50',
-    category: 'credit',
-    title: '$50 Store Credit',
-    pointsCost: 5000,
-    storeValueLabel: 'Orders $500+',
-    badge: '10% MAP Max',
-    note: 'Single-use store credit code for $50 off any eligible $500+ RIVA, Worx, Fizzle, or Dean Strong order.',
-  },
-  {
-    id: 'credit-100',
-    category: 'credit',
-    title: '$100 Store Credit',
-    pointsCost: 10000,
-    storeValueLabel: 'Orders $1,000+',
-    badge: '10% MAP Max',
-    note: 'Single-use store credit code for $100 off any eligible $1,000+ Stage Kit, supercharger, or cooler.',
-  },
+/** The reward levels deanstrong.cc lists. Update these when the website changes. */
+export const STRONG_POINTS_REWARDS: RewardMilestone[] = [
+  { points: 1000, title: '$10 Store Cash' },
+  { points: 1250, title: "Free Dean's Team Hat" },
+  { points: 2500, title: '$25 Store Cash' },
+  { points: 5000, title: '$50 Store Cash' },
+  { points: 6000, title: 'Free $160 Speed Limit ECU Tune' },
+  { points: 7500, title: '$150 Off a $550 ECU Reflash' },
+  { points: 10000, title: '$100 Store Cash' },
+  { points: 50000, title: 'Free $550 ECU Reflash' },
 ];
-
-export function getRewardsProgress(points: number): {
-  pct: number;
-  nextLabel: string;
-  creditValue: number;
-  tier: { name: string };
-} {
-  const pts = Math.max(0, Math.round(points));
-  const creditValue = Number((pts / 100).toFixed(2));
-  const tier =
-    pts >= 50000
-      ? { name: 'Apex Champion' }
-      : pts >= 25000
-        ? { name: 'Pro Stock Gold' }
-        : pts >= 10000
-          ? { name: 'Stage 2 Racer' }
-          : pts >= 1000
-            ? { name: 'Stage 1 Member' }
-            : { name: 'Starter Member' };
-  if (pts >= 50000) {
-    return {
-      pct: 100,
-      creditValue,
-      tier,
-      nextLabel: 'FREE $550 Championship ECU Reflash unlocked!',
-    };
-  }
-  const steps = [
-    { at: 1000, name: '$10 Store Credit' },
-    { at: 2500, name: '$25 Store Credit' },
-    { at: 5000, name: '$50 Store Credit' },
-    { at: 10000, name: '$100 Store Credit' },
-    { at: 15000, name: 'Free $160 Speed Limit Tune' },
-    { at: 25000, name: '$275 Off $550 ECU Reflash' },
-    { at: 50000, name: 'FREE $550 ECU Reflash' },
-  ];
-  const next = steps.find((s) => pts < s.at) || steps[steps.length - 1];
-  const pct = Math.max(8, Math.min(100, Math.round((pts / next.at) * 100)));
-  return {
-    pct,
-    creditValue,
-    tier,
-    nextLabel: `${(next.at - pts).toLocaleString('en-US')} pts away from ${next.name}`,
-  };
-}

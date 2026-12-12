@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { COLORS, FONTS, RADIUS } from '../src/theme/tokens';
 import { CommandHeader } from '../src/components/CommandHeader';
@@ -39,9 +39,15 @@ export default function CartStackScreen() {
     setCartLineQty,
     removeCartLine,
     openShopifyCheckout,
-    pointsBalance,
-    requestAccountSection,
+    refreshCart,
   } = useAppState();
+
+  // Pick up changes made elsewhere (a finished checkout, another device, stock changes).
+  useFocusEffect(
+    useCallback(() => {
+      refreshCart();
+    }, [refreshCart])
+  );
 
   const [crossSell, setCrossSell] = useState<ProductSummary[]>([]);
 
@@ -206,7 +212,7 @@ export default function CartStackScreen() {
             {/* Riders Also Added Cross-Sell Strip */}
             {crossSellVisible.length > 0 ? (
               <View style={styles.crossSellSection}>
-                <Text style={styles.crossSellTitle}>Riders Also Added</Text>
+                <Text style={styles.crossSellTitle}>Popular Add-Ons</Text>
                 <ScrollView
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -229,35 +235,23 @@ export default function CartStackScreen() {
               {dealerEnabled ? (
                 <View style={styles.dealerNoteBox}>
                   <Text style={styles.dealerNoteTitle}>
-                    Estimated Dealer Net: {formatMoney(estimatedDealerTotal)}
+                    Dealer Net Preview: {formatMoney(estimatedDealerTotal)}
                   </Text>
                   <Text style={styles.dealerNoteSub}>
-                    Automatic Dealer Segment discounts apply live at checkout once signed in with your approved dealer email. Wholesale orders do not accrue retail Strong Points.
+                    This is an estimate. Checkout charges the retail prices above; your dealer price
+                    is confirmed by the shop on your invoice. Wholesale orders don't earn Strong Points.
                   </Text>
                 </View>
               ) : (
                 <View style={styles.pointsRow}>
                   <Ionicons name="trophy" size={16} color={COLORS.navy} />
                   <Text style={styles.pointsMsg}>
-                    You earn +{estPoints.toLocaleString('en-US')} Strong Points on this order
+                    Earns about +{estPoints.toLocaleString('en-US')} Strong Points when you check out
+                    signed in to your deanstrong.cc account
                   </Text>
                 </View>
               )}
 
-              {!dealerEnabled && pointsBalance >= 1000 ? (
-                <Pressable
-                  onPress={() => {
-                    requestAccountSection('rewards');
-                    router.push('/(tabs)/account');
-                  }}
-                  style={styles.redeemHint}
-                >
-                  <Ionicons name="gift-outline" size={16} color={COLORS.navy} />
-                  <Text style={styles.redeemHintText}>
-                    You have {pointsBalance.toLocaleString('en-US')} pts — redeem a store credit code before checkout →
-                  </Text>
-                </Pressable>
-              ) : null}
 
               <Text style={styles.payStrip}>
                 Apple Pay · Shop Pay · Visa · Mastercard · Amex · Encrypted Checkout
@@ -271,7 +265,9 @@ export default function CartStackScreen() {
               <Text style={styles.stickyTotal}>{formatMoney(subtotal)}</Text>
               <Text style={styles.stickySub} numberOfLines={1}>
                 {itemCount} item{itemCount === 1 ? '' : 's'}
-                {dealerEnabled ? ` · Dealer est. ${formatMoney(estimatedDealerTotal)}` : ` · +${estPoints.toLocaleString('en-US')} pts`}
+                {dealerEnabled
+                  ? ` · Dealer preview ${formatMoney(estimatedDealerTotal)}`
+                  : ` · earns ~${estPoints.toLocaleString('en-US')} pts`}
               </Text>
             </View>
             <Pressable
@@ -328,23 +324,6 @@ const styles = StyleSheet.create({
     minHeight: 48,
     paddingHorizontal: 24,
     minWidth: 164,
-  },
-  redeemHint: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: COLORS.blueSoft,
-    borderWidth: 1,
-    borderColor: '#C5D5F3',
-    borderRadius: RADIUS.sm,
-    padding: 11,
-  },
-  redeemHintText: {
-    flex: 1,
-    color: COLORS.navy,
-    fontFamily: FONTS.bold,
-    fontSize: 12,
-    fontWeight: '700',
   },
   safeTop: {
     flex: 1,

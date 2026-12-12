@@ -2,29 +2,29 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as WebBrowser from 'expo-web-browser';
 import * as Haptics from 'expo-haptics';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import {
   addCartLines,
   CartLineInputPayload,
+  CartMutationResult,
   createCart,
   fetchCart,
   ProductSummary,
   removeCartLines,
   ShopifyCart,
+  ShopifyUserError,
+  StoreUnreachableError,
   updateCartLineQty,
 } from '../lib/shopify';
 import { PWC_PLATFORMS, PwcPlatformSpec } from '../lib/pwcData';
 import { computeDealerNet } from '../lib/pricing';
+import { SHOP_CONFIG } from '../theme/tokens';
+import { clearGpsLocalData } from '../lib/gpsRecorder';
 import {
-  BENCH_ECU_DIRECTORY,
   BoardThread,
   ClubPost,
   CustomPackageRequest,
-  DEFAULT_RIDER_PROFILE,
-  DEFAULT_USER_ECU_FLASHES,
-  EcuReflashRecord,
-  INITIAL_BOARD_THREADS,
-  INITIAL_CLUB_POSTS,
+  EMPTY_RIDER_PROFILE,
   RiderProfileInfo,
 } from '../lib/communityData';
 
@@ -56,6 +56,8 @@ export interface GpsRunRecord {
   skiId: string;
   skiName: string;
   timestamp: string;
+  /** ISO time the run was saved (runs saved before this field existed don't have it). */
+  recordedAt?: string;
   peakMph: number;
   zeroTo60Sec: number | null;
   zeroTo75Sec: number | null;
@@ -63,6 +65,7 @@ export interface GpsRunRecord {
   distanceMiles: number;
   durationSec?: number;
   avgAccuracyM?: number | null;
+  /** True only for runs measured by the phone's GPS (never for simulated pulls). */
   verifiedGps?: boolean;
   backgroundRecorded?: boolean;
   samples: number[];
@@ -122,6 +125,17 @@ export interface ReflashSpecSubmission {
   notes: string;
 }
 
+/**
+ * A 4-digit ECU code the rider typed in themselves (from their Dean Strong receipt or ECU label).
+ * The tune specs behind the code stay with the Winter Park shop; the app only keeps the code.
+ */
+export interface SavedEcuCode {
+  code: string;
+  note: string;
+  skiLabel: string;
+  savedAt: string;
+}
+
 export interface ShopFilterIntent {
   category: string;
   vendor?: string;
@@ -131,9 +145,16 @@ export interface ShopFilterIntent {
   nonce: number;
 }
 
+export type ToastTone = 'success' | 'error' | 'info';
+
+/** How a rider's ECU reaches the Winter Park bench for a Dean's Team ECU service. */
+export type EcuHandOff = 'mail-in' | 'drop-off';
+
 interface PersistedData {
   skis: GarageSki[];
   activeSkiId: string;
+  /** Set once the first-launch "add your ski" sheet has been shown. */
+  skiPromptSeen: boolean;
   filterByActiveSki: boolean;
   gpsRuns: GpsRunRecord[];
   cartId: string | null;
@@ -143,9 +164,8 @@ interface PersistedData {
   dealerPoNumber: string;
   dealerQuickOrder: DealerQuickItem[];
   rewardsEmail: string;
-  pointsBalance: number;
   pushTopics: NotificationTopics;
-  ecuFlashes: EcuReflashRecord[];
+  ecuCodes: SavedEcuCode[];
   activeEcuCode: string;
   customRequests: CustomPackageRequest[];
   buildList: BuildListItem[];
@@ -160,93 +180,207 @@ interface PersistedData {
   clubRulesAccepted: boolean;
 }
 
-const STORAGE_KEY = 'deanstrong_official_app_v4';
+export const APP_STORAGE_KEY = 'deanstrong_official_app_v4';
+/** Keys used by earlier builds; removed when the rider erases local data. */
+const LEGACY_STORAGE_KEYS = ['deanstrong_app_state_v1'];
 
 const DEFAULT_PERSISTED: PersistedData = {
-  skis: [
-    {
-      id: 'ski-default-1',
-      nickname: 'Shop Race GP1800R SVHO',
-      platformId: 'gp1800r-svho',
-      year: '2024',
-      engineHours: 48,
-      ecuStage: 'Level 5 · ECU #4821',
-      mods: ['Dean Strong ECU #4821', 'RIVA R4 SC Wheel', 'Power Filter Kit', 'Solas 13/18 Prop'],
-      lastServiceHours: { oil: 25, plugs: 25, pump: 0, supercharger: 0 },
-    },
-    {
-      id: 'ski-default-2',
-      nickname: 'Weekend RXP-X 325',
-      platformId: 'seadoo-325',
-      year: '2025',
-      engineHours: 23,
-      ecuStage: 'Fizzle Cooler + Intake',
-      mods: ['Fizzle 325 SuperCooler', 'Ribbon Delete IMUK'],
-      lastServiceHours: { oil: 0, plugs: 0, pump: 0, supercharger: 0 },
-    },
-  ],
-  activeSkiId: 'ski-default-1',
+  skis: [],
+  activeSkiId: '',
+  skiPromptSeen: false,
   filterByActiveSki: false,
-  gpsRuns: [
-    {
-      id: 'run-seed-1',
-      skiId: 'ski-default-1',
-      skiName: 'Shop Race GP1800R SVHO',
-      timestamp: 'Today · Mirror Glass',
-      peakMph: 84.6,
-      zeroTo60Sec: 3.1,
-      zeroTo75Sec: 5.4,
-      zeroTo80Sec: 7.2,
-      durationSec: 26,
-      distanceMiles: 0.48,
-      samples: [0, 22, 46, 63, 74, 80, 83.2, 84.6, 84.1, 79],
-      track: [
-        { lat: 28.6001, lon: -81.3392, mph: 0, t: 1000 },
-        { lat: 28.6005, lon: -81.3390, mph: 22, t: 2000 },
-        { lat: 28.6011, lon: -81.3387, mph: 46, t: 3000 },
-        { lat: 28.6019, lon: -81.3382, mph: 63, t: 4000 },
-        { lat: 28.6028, lon: -81.3375, mph: 74, t: 5000 },
-        { lat: 28.6038, lon: -81.3366, mph: 80, t: 6000 },
-        { lat: 28.6048, lon: -81.3358, mph: 83.2, t: 7000 },
-        { lat: 28.6057, lon: -81.3351, mph: 84.6, t: 8000 },
-        { lat: 28.6064, lon: -81.3346, mph: 84.1, t: 9000 },
-        { lat: 28.6069, lon: -81.3343, mph: 79, t: 10000 },
-      ],
-      note: '93 Octane · ECU #4821 · 9,300 RPM Level 5',
-    },
-  ],
+  gpsRuns: [],
   cartId: null,
   dealerEnabled: false,
   dealerShopName: '',
   dealerEmail: '',
-  dealerPoNumber: 'PO-2026-01',
+  dealerPoNumber: '',
   dealerQuickOrder: [],
   rewardsEmail: '',
-  pointsBalance: 2750,
   pushTopics: {
     ecuReturn: true,
     backInStock: true,
     raceContingency: true,
     dealerBulletins: false,
   },
-  ecuFlashes: DEFAULT_USER_ECU_FLASHES,
-  activeEcuCode: DEFAULT_USER_ECU_FLASHES[0].code,
+  ecuCodes: [],
+  activeEcuCode: '',
   customRequests: [],
   buildList: [],
   reflashSubmissions: [],
-  riderProfile: DEFAULT_RIDER_PROFILE,
-  clubPosts: INITIAL_CLUB_POSTS,
+  riderProfile: EMPTY_RIDER_PROFILE,
+  clubPosts: [],
   hiddenPostIds: [],
   blockedHandles: [],
   clubRulesAccepted: false,
-  boardThreads: INITIAL_BOARD_THREADS,
+  boardThreads: [],
 };
+
+/*
+ * Earlier builds pre-filled every install with demo data: two skis, a GPS run, five ECU
+ * spec sheets, a rider profile, club posts and board threads. These are the ids and values
+ * of that demo data, so it can be stripped from phones that already saved it. Anything
+ * the rider created keeps its own generated id and is left alone.
+ */
+const DEMO_SKI_IDS = new Set(['ski-default-1', 'ski-default-2']);
+const DEMO_RUN_IDS = new Set(['run-seed-1']);
+const DEMO_POST_IDS = new Set(['post-1', 'post-2', 'post-3']);
+const DEMO_THREAD_IDS = new Set(['th-1', 'th-2', 'th-3']);
+const DEMO_ECU_LABELS: Record<string, string> = {
+  '4821': 'GP1800R SVHO · Level 5 Championship Map',
+  '7104': 'GP1800R SVHO · Stage 2 Lake Cruiser Map',
+  '3190': 'Sea-Doo RXP-X 325 · Bench Unlock & Stage 2',
+  '5512': 'Yamaha FX SVHO · Stage 3 Offshore Map',
+  '6040': 'Yamaha VX / FX HO · NA Performance Map',
+};
+const DEMO_PROFILE_VALUES: Partial<Record<keyof RiderProfileInfo, string>> = {
+  handle: '@lakemaverick',
+  displayName: 'Winter Park Rider',
+  homeLake: 'Lake Conway · Orlando, FL',
+  bio: 'Chasing 90 MPH on pump gas. Yamaha GP1800R SVHO + Sea-Doo RXP-X 325.',
+  primarySki: '2024 Yamaha GP1800R SVHO',
+  badge: 'DEAN STRONG TEAM',
+};
+const DEMO_PO_NUMBER = 'PO-2026-01';
+
+function arrayOr<T>(value: unknown, fallback: T[]): T[] {
+  return Array.isArray(value) ? (value as T[]) : fallback;
+}
+
+function stringOr(value: unknown, fallback: string): string {
+  return typeof value === 'string' ? value : fallback;
+}
+
+/** Converts spec sheets saved by earlier builds into plain saved codes, dropping the demo ones. */
+function migrateLegacyEcuFlashes(raw: unknown): SavedEcuCode[] {
+  if (!Array.isArray(raw)) return [];
+  const out: SavedEcuCode[] = [];
+  for (const rec of raw) {
+    if (!rec || typeof rec !== 'object') continue;
+    const code = stringOr((rec as { code?: unknown }).code, '').replace(/\D/g, '').slice(0, 4);
+    const label = stringOr((rec as { label?: unknown }).label, '');
+    if (code.length !== 4) continue;
+    if (DEMO_ECU_LABELS[code] && DEMO_ECU_LABELS[code] === label) continue;
+    if (out.some((c) => c.code === code)) continue;
+    out.push({
+      code,
+      note: label,
+      skiLabel: stringOr((rec as { hullModel?: unknown }).hullModel, ''),
+      savedAt: '',
+    });
+  }
+  return out;
+}
+
+/** Validates stored JSON and removes the demo data that earlier builds seeded. */
+function sanitizePersisted(parsed: Record<string, unknown>): PersistedData {
+  const base = DEFAULT_PERSISTED;
+
+  const skis = arrayOr<GarageSki>(parsed.skis, []).filter(
+    (s) => s && typeof s.id === 'string' && !DEMO_SKI_IDS.has(s.id)
+  );
+  const gpsRuns = arrayOr<GpsRunRecord>(parsed.gpsRuns, []).filter(
+    (r) => r && typeof r.id === 'string' && !DEMO_RUN_IDS.has(r.id)
+  );
+  const clubPosts = arrayOr<ClubPost>(parsed.clubPosts, []).filter(
+    (p) => p && typeof p.id === 'string' && !DEMO_POST_IDS.has(p.id)
+  );
+  const boardThreads = arrayOr<BoardThread>(parsed.boardThreads, []).filter(
+    (t) => t && typeof t.id === 'string' && !DEMO_THREAD_IDS.has(t.id)
+  );
+  const hiddenPostIds = arrayOr<string>(parsed.hiddenPostIds, []).filter(
+    (id) => typeof id === 'string' && !DEMO_POST_IDS.has(id)
+  );
+
+  const ecuCodes = Array.isArray(parsed.ecuCodes)
+    ? arrayOr<SavedEcuCode>(parsed.ecuCodes, []).filter(
+        (c) => c && typeof c.code === 'string' && /^\d{4}$/.test(c.code)
+      )
+    : migrateLegacyEcuFlashes(parsed.ecuFlashes);
+
+  const storedProfile =
+    parsed.riderProfile && typeof parsed.riderProfile === 'object'
+      ? (parsed.riderProfile as Partial<RiderProfileInfo>)
+      : {};
+  const riderProfile: RiderProfileInfo = { ...EMPTY_RIDER_PROFILE };
+  (Object.keys(EMPTY_RIDER_PROFILE) as Array<keyof RiderProfileInfo>).forEach((key) => {
+    if (key === 'verifiedPeakMph') return; // derived from saved GPS runs instead
+    const value = storedProfile[key];
+    if (typeof value === 'string' && value !== DEMO_PROFILE_VALUES[key]) {
+      (riderProfile[key] as string) = value;
+    }
+  });
+
+  const activeSkiId = skis.some((s) => s.id === parsed.activeSkiId)
+    ? (parsed.activeSkiId as string)
+    : (skis[0]?.id ?? '');
+  const activeEcuCode = ecuCodes.some((c) => c.code === parsed.activeEcuCode)
+    ? (parsed.activeEcuCode as string)
+    : (ecuCodes[0]?.code ?? '');
+  const dealerPoNumber = stringOr(parsed.dealerPoNumber, '');
+
+  return {
+    skis,
+    activeSkiId,
+    // Riders who already had a ski saved never need the first-launch prompt.
+    skiPromptSeen: Boolean(parsed.skiPromptSeen) || skis.length > 0,
+    filterByActiveSki: Boolean(parsed.filterByActiveSki) && skis.length > 0,
+    gpsRuns,
+    cartId: typeof parsed.cartId === 'string' ? parsed.cartId : null,
+    dealerEnabled: Boolean(parsed.dealerEnabled),
+    dealerShopName: stringOr(parsed.dealerShopName, ''),
+    dealerEmail: stringOr(parsed.dealerEmail, ''),
+    dealerPoNumber: dealerPoNumber === DEMO_PO_NUMBER ? '' : dealerPoNumber,
+    dealerQuickOrder: arrayOr<DealerQuickItem>(parsed.dealerQuickOrder, []),
+    rewardsEmail: stringOr(parsed.rewardsEmail, ''),
+    pushTopics: {
+      ...base.pushTopics,
+      ...(parsed.pushTopics && typeof parsed.pushTopics === 'object'
+        ? (parsed.pushTopics as Partial<NotificationTopics>)
+        : {}),
+    },
+    ecuCodes,
+    activeEcuCode,
+    customRequests: arrayOr<CustomPackageRequest>(parsed.customRequests, []),
+    buildList: arrayOr<BuildListItem>(parsed.buildList, []),
+    reflashSubmissions: arrayOr<ReflashSpecSubmission>(parsed.reflashSubmissions, []),
+    riderProfile,
+    clubPosts,
+    boardThreads,
+    hiddenPostIds,
+    blockedHandles: arrayOr<string>(parsed.blockedHandles, []),
+    clubRulesAccepted: Boolean(parsed.clubRulesAccepted),
+  };
+}
+
+export function platformForSki(ski: Pick<GarageSki, 'platformId'> | null | undefined) {
+  if (!ski) return null;
+  return PWC_PLATFORMS.find((p) => p.id === ski.platformId) || null;
+}
+
+/** "2024 Shop Race GP1800R" — year and nickname, whichever the rider filled in. */
+export function skiLabel(ski: Pick<GarageSki, 'year' | 'nickname'> | null | undefined): string {
+  if (!ski) return '';
+  return [ski.year, ski.nickname].filter((s) => s && s.trim()).join(' ').trim();
+}
+
+function cartErrorMessage(err: unknown): string {
+  if (err instanceof ShopifyUserError) return err.message;
+  if (err instanceof StoreUnreachableError) {
+    return "Couldn't reach the store. Check your connection and try again.";
+  }
+  return "The store couldn't update your cart. Please try again.";
+}
 
 interface AppStateContextValue {
   hydrated: boolean;
   skis: GarageSki[];
-  activeSki: GarageSki;
-  activePlatform: PwcPlatformSpec;
+  /** The ski the rider picked, or null until they add one. */
+  activeSki: GarageSki | null;
+  /** Platform of the active ski, or null when no ski is saved. */
+  activePlatform: PwcPlatformSpec | null;
+  skiPromptSeen: boolean;
+  markSkiPromptSeen: () => void;
   filterByActiveSki: boolean;
   setFilterByActiveSki: (val: boolean) => void;
   setActiveSkiId: (id: string) => void;
@@ -255,19 +389,23 @@ interface AppStateContextValue {
   adjustSkiHours: (skiId: string, delta: number) => void;
   markServiceDone: (skiId: string, key: keyof GarageSki['lastServiceHours']) => void;
   gpsRuns: GpsRunRecord[];
-  saveGpsRun: (run: Omit<GpsRunRecord, 'id'>) => void;
+  saveGpsRun: (run: Omit<GpsRunRecord, 'id'>) => GpsRunRecord;
   deleteGpsRun: (runId: string) => void;
   cart: ShopifyCart | null;
   cartBusy: boolean;
+  /** Resolves true once Shopify confirms the line was added. */
   addProductToCart: (
     product: ProductSummary,
     variantId?: string,
     quantity?: number,
-    fulfillmentMode?: 'ship' | 'bench'
-  ) => Promise<void>;
-  addLinesToCart: (lines: CartLineInputPayload[], note?: string) => Promise<void>;
+    /** ECU services only: how the rider's ECU will reach the bench (added as an order note). */
+    ecuHandOff?: EcuHandOff
+  ) => Promise<boolean>;
+  /** Resolves true once Shopify confirms the lines were added. */
+  addLinesToCart: (lines: CartLineInputPayload[], note?: string) => Promise<boolean>;
   setCartLineQty: (lineId: string, qty: number) => Promise<void>;
   removeCartLine: (lineId: string) => Promise<void>;
+  refreshCart: () => Promise<void>;
   openShopifyCheckout: () => Promise<void>;
   shopIntent: ShopFilterIntent;
   requestShopFilter: (opts: {
@@ -287,7 +425,7 @@ interface AppStateContextValue {
   clearBuildList: () => void;
   addBuildListToCart: () => Promise<void>;
   reflashSubmissions: ReflashSpecSubmission[];
-  submitReflashSpecForm: (
+  saveReflashSpecSheet: (
     form: Omit<ReflashSpecSubmission, 'id' | 'submittedAt'>
   ) => ReflashSpecSubmission;
   prefillCustomQuote: string | null;
@@ -302,25 +440,25 @@ interface AppStateContextValue {
   addDealerQuickItem: (product: ProductSummary, qty?: number) => void;
   updateDealerQuickQty: (variantId: string, delta: number) => void;
   clearDealerQuickOrder: () => void;
-  pushDealerQuickOrderToCart: () => Promise<void>;
+  pushDealerQuickOrderToCart: () => Promise<boolean>;
   rewardsEmail: string;
-  pointsBalance: number;
   pushTopics: NotificationTopics;
   setRewardsEmail: (email: string) => void;
   togglePushTopic: (topic: keyof NotificationTopics) => void;
-  awardPoints: (delta: number) => void;
-  // 4-Digit ECU Reflash Vault
-  ecuFlashes: EcuReflashRecord[];
+  // ECU codes the rider saved
+  ecuCodes: SavedEcuCode[];
   activeEcuCode: string;
   setActiveEcuCode: (code: string) => void;
-  linkEcuFlashByCode: (code: string) => { ok: boolean; message: string };
-  saveBenchEcuFlash: (record: EcuReflashRecord) => void;
-  // Custom Package Request
+  saveEcuCode: (code: string, note: string) => { ok: boolean; message: string };
+  removeEcuCode: (code: string) => void;
+  // Custom package requests (drafted here, sent by the rider's email app)
   customRequests: CustomPackageRequest[];
-  submitCustomPackage: (
+  saveCustomPackageRequest: (
     req: Omit<CustomPackageRequest, 'id' | 'createdAt' | 'status'>
   ) => CustomPackageRequest;
-  // Rider Club Social + Message Board
+  /** Records how a saved request left the phone (the app can't see whether it was sent). */
+  markCustomPackageEmailed: (id: string, via?: 'email' | 'shared') => void;
+  // Rider profile + Club
   riderProfile: RiderProfileInfo;
   updateRiderProfile: (patch: Partial<RiderProfileInfo>) => void;
   clubPosts: ClubPost[];
@@ -344,9 +482,12 @@ interface AppStateContextValue {
   deleteClubPost: (postId: string) => void;
   blockRider: (handle: string) => void;
   unblockRider: (handle: string) => void;
+  /** Stops any GPS recording, deletes everything this app stored on the phone and resets state. */
+  eraseLocalData: () => Promise<void>;
   // Toast
   toastMessage: string | null;
-  showToast: (msg: string) => void;
+  toastTone: ToastTone;
+  showToast: (msg: string, tone?: ToastTone) => void;
   dismissToast: () => void;
 }
 
@@ -358,6 +499,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const [cart, setCart] = useState<ShopifyCart | null>(null);
   const [cartBusy, setCartBusy] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastTone, setToastTone] = useState<ToastTone>('success');
   const [prefillCustomQuote, setPrefillCustomQuote] = useState<string | null>(null);
   const [shopIntent, setShopIntent] = useState<ShopFilterIntent>({
     category: 'all',
@@ -377,13 +519,19 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   });
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Set by eraseLocalData so the reset state isn't immediately written back to storage. */
+  const skipNextSaveRef = useRef(false);
 
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, tone: ToastTone = 'success') => {
     setToastMessage(msg);
+    setToastTone(tone);
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = setTimeout(() => {
-      setToastMessage(null);
-    }, 2800);
+    toastTimerRef.current = setTimeout(
+      () => {
+        setToastMessage(null);
+      },
+      tone === 'error' ? 4500 : 2800
+    );
   }, []);
 
   const dismissToast = useCallback(() => {
@@ -392,52 +540,52 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const persist = useCallback((updater: (prev: PersistedData) => PersistedData) => {
-    setState((prev) => {
-      const next = updater(prev);
-      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
-      return next;
-    });
+    setState(updater);
   }, []);
+
+  // Save after every change, but only once the stored data has been loaded,
+  // so an early write can never overwrite what the rider saved last time.
+  useEffect(() => {
+    if (!hydrated) return;
+    if (skipNextSaveRef.current) {
+      skipNextSaveRef.current = false;
+      return;
+    }
+    AsyncStorage.setItem(APP_STORAGE_KEY, JSON.stringify(state)).catch(() => {});
+  }, [state, hydrated]);
 
   useEffect(() => {
     let alive = true;
     (async () => {
+      let cartId: string | null = null;
       try {
-        const raw = await AsyncStorage.getItem(STORAGE_KEY);
+        const raw = await AsyncStorage.getItem(APP_STORAGE_KEY);
         if (raw && alive) {
           const parsed = JSON.parse(raw);
-          setState((prev) => ({
-            ...prev,
-            ...parsed,
-            skis: Array.isArray(parsed.skis) && parsed.skis.length ? parsed.skis : prev.skis,
-            ecuFlashes:
-              Array.isArray(parsed.ecuFlashes) && parsed.ecuFlashes.length
-                ? parsed.ecuFlashes
-                : prev.ecuFlashes,
-            clubPosts:
-              Array.isArray(parsed.clubPosts) && parsed.clubPosts.length
-                ? parsed.clubPosts
-                : prev.clubPosts,
-            boardThreads:
-              Array.isArray(parsed.boardThreads) && parsed.boardThreads.length
-                ? parsed.boardThreads
-                : prev.boardThreads,
-            buildList: Array.isArray(parsed.buildList) ? parsed.buildList : prev.buildList,
-            reflashSubmissions: Array.isArray(parsed.reflashSubmissions)
-              ? parsed.reflashSubmissions
-              : prev.reflashSubmissions,
-            riderProfile: { ...prev.riderProfile, ...(parsed.riderProfile || {}) },
-            pushTopics: { ...prev.pushTopics, ...(parsed.pushTopics || {}) },
-          }));
-          if (parsed.cartId) {
-            const loadedCart = await fetchCart(parsed.cartId);
-            if (loadedCart && alive) setCart(loadedCart);
+          if (parsed && typeof parsed === 'object') {
+            const clean = sanitizePersisted(parsed as Record<string, unknown>);
+            cartId = clean.cartId;
+            setState(clean);
           }
         }
       } catch {
-        // Ignore corrupt local state
+        // Ignore corrupt local state and start fresh.
       } finally {
         if (alive) setHydrated(true);
+      }
+      if (cartId && alive) {
+        try {
+          const loaded = await fetchCart(cartId);
+          if (!alive) return;
+          if (loaded) {
+            setCart(loaded);
+          } else {
+            // The cart was checked out or expired on Shopify.
+            setState((prev) => ({ ...prev, cartId: null }));
+          }
+        } catch {
+          // Offline: keep the cart id and try again when the app returns to the foreground.
+        }
       }
     })();
     return () => {
@@ -446,10 +594,45 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  const activeSki =
-    state.skis.find((s) => s.id === state.activeSkiId) || state.skis[0] || DEFAULT_PERSISTED.skis[0];
-  const activePlatform =
-    PWC_PLATFORMS.find((p) => p.id === activeSki.platformId) || PWC_PLATFORMS[0];
+  const currentCartId = cart?.id ?? state.cartId;
+
+  const refreshCart = useCallback(async () => {
+    if (!currentCartId) return;
+    try {
+      const fresh = await fetchCart(currentCartId);
+      if (fresh) {
+        setCart(fresh);
+      } else {
+        setCart(null);
+        persist((prev) => ({ ...prev, cartId: null }));
+      }
+    } catch {
+      // Offline: keep showing the last known cart.
+    }
+  }, [currentCartId, persist]);
+
+  // Pick up changes made outside the app (for example a completed checkout) when it returns
+  // to the foreground.
+  useEffect(() => {
+    if (!hydrated) return;
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') refreshCart();
+    });
+    return () => sub.remove();
+  }, [hydrated, refreshCart]);
+
+  const activeSki = state.skis.find((s) => s.id === state.activeSkiId) || state.skis[0] || null;
+  const activePlatform = platformForSki(activeSki);
+
+  const verifiedPeakMph = state.gpsRuns.reduce(
+    (best, r) => (r.verifiedGps && r.peakMph > best ? r.peakMph : best),
+    0
+  );
+
+  const markSkiPromptSeen = useCallback(
+    () => persist((prev) => (prev.skiPromptSeen ? prev : { ...prev, skiPromptSeen: true })),
+    [persist]
+  );
 
   const setActiveSkiId = useCallback(
     (id: string) => persist((prev) => ({ ...prev, activeSkiId: id })),
@@ -477,8 +660,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         skis: [newSki, ...prev.skis],
         activeSkiId: newSki.id,
+        skiPromptSeen: true,
       }));
-      showToast(`Added ${newSki.nickname} to Ski Garage`);
+      showToast(`Added ${skiLabel(newSki) || 'your ski'} to your garage`);
     },
     [persist, showToast]
   );
@@ -486,10 +670,17 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const removeSki = useCallback(
     (skiId: string) => {
       persist((prev) => {
-        if (prev.skis.length <= 1) return prev;
         const nextSkis = prev.skis.filter((s) => s.id !== skiId);
-        const nextActive = prev.activeSkiId === skiId ? nextSkis[0].id : prev.activeSkiId;
-        return { ...prev, skis: nextSkis, activeSkiId: nextActive };
+        const nextActive =
+          prev.activeSkiId === skiId || !nextSkis.some((s) => s.id === prev.activeSkiId)
+            ? (nextSkis[0]?.id ?? '')
+            : prev.activeSkiId;
+        return {
+          ...prev,
+          skis: nextSkis,
+          activeSkiId: nextActive,
+          filterByActiveSki: nextSkis.length > 0 ? prev.filterByActiveSki : false,
+        };
       });
     },
     [persist]
@@ -527,16 +718,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   );
 
   const saveGpsRun = useCallback(
-    (run: Omit<GpsRunRecord, 'id'>) => {
+    (run: Omit<GpsRunRecord, 'id'>): GpsRunRecord => {
       const rec: GpsRunRecord = { ...run, id: 'run-' + Date.now() };
       persist((prev) => ({
         ...prev,
         gpsRuns: [rec, ...prev.gpsRuns].slice(0, 25),
-        riderProfile: {
-          ...prev.riderProfile,
-          verifiedPeakMph: Math.max(prev.riderProfile.verifiedPeakMph, rec.peakMph),
-        },
       }));
+      return rec;
     },
     [persist]
   );
@@ -552,43 +740,63 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [persist, showToast]
   );
 
+  const applyCartResult = useCallback(
+    (result: CartMutationResult) => {
+      setCart(result.cart);
+      persist((prev) => (prev.cartId === result.cart.id ? prev : { ...prev, cartId: result.cart.id }));
+    },
+    [persist]
+  );
+
   const addLinesToCart = useCallback(
-    async (lines: CartLineInputPayload[], note = '') => {
-      if (!lines.length) return;
+    async (lines: CartLineInputPayload[], note = ''): Promise<boolean> => {
+      if (!lines.length) return false;
       setCartBusy(true);
       try {
-        let updated: ShopifyCart;
-        if (cart?.id) {
+        let result: CartMutationResult;
+        if (currentCartId) {
           try {
-            updated = await addCartLines(cart.id, lines);
-          } catch {
-            updated = await createCart(lines, note);
+            result = await addCartLines(currentCartId, lines);
+          } catch (err) {
+            // Start a new cart only when the old one no longer exists on Shopify (it was
+            // checked out or expired). Any other failure is reported, not papered over.
+            const existing = await fetchCart(currentCartId);
+            if (existing) throw err;
+            result = await createCart(lines, note);
           }
         } else {
-          updated = await createCart(lines, note);
+          result = await createCart(lines, note);
         }
-        setCart(updated);
-        persist((prev) => ({ ...prev, cartId: updated.id }));
-        const hasBench = lines.some((l) =>
-          l.attributes?.some((a) => a.key === 'Fulfillment' && a.value.includes('Winter Park'))
-        );
-        showToast(
-          lines.length > 1
-            ? `Added ${lines.length} parts to live cart`
-            : hasBench
-              ? 'Added to cart · Winter Park Bench'
-              : 'Added to live cart'
-        );
+        applyCartResult(result);
+        if (result.warnings.length) {
+          // Shopify added what it could (for example, limited stock) and said why.
+          showToast(result.warnings[0], 'info');
+        } else {
+          const ecuNote = lines
+            .flatMap((l) => l.attributes ?? [])
+            .find((a) => a.key === 'ECU Service')?.value;
+          showToast(
+            lines.length > 1
+              ? `Added ${lines.length} parts to your cart`
+              : ecuNote?.startsWith('Mailing')
+                ? 'Added to cart. After checkout, mail your ECU to the Winter Park bench.'
+                : ecuNote
+                  ? `Added to cart. Call ${SHOP_CONFIG.phoneDisplay} to set up your drop-off.`
+                  : 'Added to cart'
+          );
+        }
         if (Platform.OS !== 'web') {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         }
-      } catch {
-        showToast("Couldn't reach the store — check your connection and try again.");
+        return true;
+      } catch (err) {
+        showToast(cartErrorMessage(err), 'error');
+        return false;
       } finally {
         setCartBusy(false);
       }
     },
-    [cart?.id, persist, showToast]
+    [currentCartId, applyCartResult, showToast]
   );
 
   const addProductToCart = useCallback(
@@ -596,26 +804,30 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       product: ProductSummary,
       variantId?: string,
       quantity = 1,
-      fulfillmentMode?: 'ship' | 'bench'
-    ) => {
+      ecuHandOff?: EcuHandOff
+    ): Promise<boolean> => {
       const targetVar = variantId || product.primaryVariantId;
-      if (!targetVar) return;
-      const attributes = fulfillmentMode
+      if (!targetVar) {
+        showToast('This part is sold out online. Call the shop to order it.', 'error');
+        return false;
+      }
+      // A note for the bench on how the rider's ECU will arrive (ECU services only).
+      const attributes = ecuHandOff
         ? [
             {
-              key: 'Fulfillment',
+              key: 'ECU Service',
               value:
-                fulfillmentMode === 'bench'
-                  ? 'Winter Park Bench / Shop Pickup'
-                  : 'Ship Direct (Winter Park, FL)',
+                ecuHandOff === 'drop-off'
+                  ? 'Dropping my ECU off in Winter Park'
+                  : 'Mailing my ECU to the Winter Park bench',
             },
           ]
         : undefined;
-      await addLinesToCart([
+      return addLinesToCart([
         { merchandiseId: targetVar, quantity, ...(attributes ? { attributes } : {}) },
       ]);
     },
-    [addLinesToCart]
+    [addLinesToCart, showToast]
   );
 
   const setCartLineQty = useCallback(
@@ -623,16 +835,19 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (!cart?.id) return;
       setCartBusy(true);
       try {
-        const updated =
+        const result =
           qty <= 0
             ? await removeCartLines(cart.id, [lineId])
             : await updateCartLineQty(cart.id, lineId, qty);
-        setCart(updated);
+        applyCartResult(result);
+        if (result.warnings.length) showToast(result.warnings[0], 'info');
+      } catch (err) {
+        showToast(cartErrorMessage(err), 'error');
       } finally {
         setCartBusy(false);
       }
     },
-    [cart?.id]
+    [cart?.id, applyCartResult, showToast]
   );
 
   const removeCartLine = useCallback(
@@ -640,19 +855,29 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (!cart?.id) return;
       setCartBusy(true);
       try {
-        const updated = await removeCartLines(cart.id, [lineId]);
-        setCart(updated);
+        const result = await removeCartLines(cart.id, [lineId]);
+        applyCartResult(result);
+      } catch (err) {
+        showToast(cartErrorMessage(err), 'error');
       } finally {
         setCartBusy(false);
       }
     },
-    [cart?.id]
+    [cart?.id, applyCartResult, showToast]
   );
 
   const openShopifyCheckout = useCallback(async () => {
-    const url = cart?.checkoutUrl || 'https://deanstrong.cc/cart';
-    await WebBrowser.openBrowserAsync(url);
-  }, [cart?.checkoutUrl]);
+    if (!cart?.checkoutUrl) {
+      showToast('Your cart is empty.', 'info');
+      return;
+    }
+    try {
+      await WebBrowser.openBrowserAsync(cart.checkoutUrl);
+    } finally {
+      // On iOS this runs when the checkout sheet closes; Android refreshes on return to the app.
+      refreshCart();
+    }
+  }, [cart?.checkoutUrl, refreshCart, showToast]);
 
   const requestShopFilter = useCallback(
     (opts: {
@@ -692,30 +917,26 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   const toggleBuildListItem = useCallback(
     (item: BuildListItem) => {
-      let added = false;
-      persist((prev) => {
-        const exists = (prev.buildList || []).some((b) => b.handle === item.handle);
-        added = !exists;
-        return {
-          ...prev,
-          buildList: exists
-            ? (prev.buildList || []).filter((b) => b.handle !== item.handle)
-            : [item, ...(prev.buildList || [])],
-        };
-      });
+      const exists = state.buildList.some((b) => b.handle === item.handle);
+      persist((prev) => ({
+        ...prev,
+        buildList: exists
+          ? prev.buildList.filter((b) => b.handle !== item.handle)
+          : [item, ...prev.buildList.filter((b) => b.handle !== item.handle)],
+      }));
       if (Platform.OS !== 'web') {
         Haptics.selectionAsync().catch(() => {});
       }
-      showToast(added ? 'Saved to My Build List' : 'Removed from My Build List');
+      showToast(exists ? 'Removed from My Build List' : 'Saved to My Build List');
     },
-    [persist, showToast]
+    [persist, showToast, state.buildList]
   );
 
   const removeBuildListItem = useCallback(
     (handle: string) => {
       persist((prev) => ({
         ...prev,
-        buildList: (prev.buildList || []).filter((b) => b.handle !== handle),
+        buildList: prev.buildList.filter((b) => b.handle !== handle),
       }));
       showToast('Removed from Build List');
     },
@@ -728,22 +949,31 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   }, [persist, showToast]);
 
   const addBuildListToCart = useCallback(async () => {
-    const items = (state.buildList || []).filter((b) => b.variantId);
+    const items = state.buildList.filter((b) => b.variantId);
+    const skipped = state.buildList.length - items.length;
     if (!items.length) {
-      showToast('Add parts with selected variants to your Build List first.');
+      showToast('Open each part and choose its options, then add it to your cart.', 'info');
       return;
     }
-    await addLinesToCart(
+    const ok = await addLinesToCart(
       items.map((b) => ({
         merchandiseId: b.variantId,
         quantity: 1,
         attributes: [{ key: 'Source', value: 'Dean Strong Build List' }],
       })),
-      `Dean Strong Build List (${items.length} parts)`
+      `Dean Strong Build List (${items.length} part${items.length === 1 ? '' : 's'})`
     );
+    if (ok && skipped > 0) {
+      showToast(
+        `Added ${items.length} part${items.length === 1 ? '' : 's'}. ${skipped} more need${
+          skipped === 1 ? 's' : ''
+        } an option chosen on the part page.`,
+        'info'
+      );
+    }
   }, [state.buildList, addLinesToCart, showToast]);
 
-  const submitReflashSpecForm = useCallback(
+  const saveReflashSpecSheet = useCallback(
     (form: Omit<ReflashSpecSubmission, 'id' | 'submittedAt'>): ReflashSpecSubmission => {
       const rec: ReflashSpecSubmission = {
         ...form,
@@ -757,12 +987,11 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       };
       persist((prev) => ({
         ...prev,
-        reflashSubmissions: [rec, ...(prev.reflashSubmissions || [])].slice(0, 20),
+        reflashSubmissions: [rec, ...prev.reflashSubmissions].slice(0, 20),
       }));
-      showToast(`ECU Spec Sheet ${rec.id} saved — include with your Winter Park shipment.`);
       return rec;
     },
-    [persist, showToast]
+    [persist]
   );
 
   const setDealerEnabled = useCallback(
@@ -784,7 +1013,10 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const addDealerQuickItem = useCallback(
     (product: ProductSummary, qty = 1) => {
       const vId = product.primaryVariantId;
-      if (!vId) return;
+      if (!vId) {
+        showToast('This part is sold out online. Call the shop to order it.', 'error');
+        return;
+      }
       persist((prev) => {
         const existing = prev.dealerQuickOrder.find((x) => x.variantId === vId);
         if (existing) {
@@ -833,8 +1065,8 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [persist]
   );
 
-  const pushDealerQuickOrderToCart = useCallback(async () => {
-    if (!state.dealerQuickOrder.length) return;
+  const pushDealerQuickOrderToCart = useCallback(async (): Promise<boolean> => {
+    if (!state.dealerQuickOrder.length) return false;
     const lines = state.dealerQuickOrder.map((item) => ({
       merchandiseId: item.variantId,
       quantity: item.quantity,
@@ -847,7 +1079,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     ]
       .filter(Boolean)
       .join(' | ');
-    await addLinesToCart(lines, note);
+    return addLinesToCart(lines, note);
   }, [
     addLinesToCart,
     state.dealerQuickOrder,
@@ -870,69 +1102,49 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [persist]
   );
 
-  const awardPoints = useCallback(
-    (delta: number) =>
-      persist((prev) => ({
-        ...prev,
-        pointsBalance: Math.max(0, prev.pointsBalance + Math.round(delta)),
-      })),
-    [persist]
-  );
-
-  // 4-Digit ECU Reflash Vault Actions
   const setActiveEcuCode = useCallback(
     (code: string) => persist((prev) => ({ ...prev, activeEcuCode: code })),
     [persist]
   );
 
-  const linkEcuFlashByCode = useCallback(
-    (rawCode: string): { ok: boolean; message: string } => {
+  const saveEcuCode = useCallback(
+    (rawCode: string, note: string): { ok: boolean; message: string } => {
       const code = rawCode.replace(/\D/g, '').slice(0, 4);
       if (code.length !== 4) {
-        return { ok: false, message: 'Enter the exact 4-digit Dean Strong ECU Reflash code.' };
+        return { ok: false, message: 'Enter the 4-digit code from your Dean Strong receipt or ECU label.' };
       }
-      const existing = state.ecuFlashes.find((f) => f.code === code);
-      if (existing) {
-        persist((prev) => ({ ...prev, activeEcuCode: code }));
-        return { ok: true, message: `Selected ECU #${code} (${existing.label}).` };
-      }
-      const found = BENCH_ECU_DIRECTORY[code];
-      if (!found) {
-        return {
-          ok: false,
-          message: `Code #${code} not found yet. Try sample codes #3190, #5512, or #6040 — or load a new flash via Winter Park Bench Loader.`,
-        };
-      }
+      const label = skiLabel(activeSki);
+      const record: SavedEcuCode = {
+        code,
+        note: note.trim(),
+        skiLabel: label,
+        savedAt: new Date().toISOString(),
+      };
       persist((prev) => ({
         ...prev,
-        ecuFlashes: [found, ...prev.ecuFlashes],
-        activeEcuCode: found.code,
+        ecuCodes: [record, ...prev.ecuCodes.filter((c) => c.code !== code)],
+        activeEcuCode: code,
       }));
-      showToast(`Linked ECU Reflash #${found.code} to your profile`);
-      return { ok: true, message: `Linked ECU #${found.code} (${found.label}) to your profile.` };
+      return { ok: true, message: `Saved ECU #${code} on this phone.` };
     },
-    [persist, showToast, state.ecuFlashes]
+    [activeSki, persist]
   );
 
-  const saveBenchEcuFlash = useCallback(
-    (record: EcuReflashRecord) => {
-      const cleanCode = record.code.replace(/\D/g, '').padStart(4, '0').slice(0, 4);
-      const nextRec: EcuReflashRecord = { ...record, code: cleanCode };
+  const removeEcuCode = useCallback(
+    (code: string) =>
       persist((prev) => {
-        const filtered = prev.ecuFlashes.filter((f) => f.code !== cleanCode);
+        const ecuCodes = prev.ecuCodes.filter((c) => c.code !== code);
         return {
           ...prev,
-          ecuFlashes: [nextRec, ...filtered],
-          activeEcuCode: cleanCode,
+          ecuCodes,
+          activeEcuCode:
+            prev.activeEcuCode === code ? (ecuCodes[0]?.code ?? '') : prev.activeEcuCode,
         };
-      });
-      showToast(`Saved ECU Reflash #${cleanCode} specs to profile`);
-    },
-    [persist, showToast]
+      }),
+    [persist]
   );
 
-  // Custom Package Request Action
-  const submitCustomPackage = useCallback(
+  const saveCustomPackageRequest = useCallback(
     (req: Omit<CustomPackageRequest, 'id' | 'createdAt' | 'status'>): CustomPackageRequest => {
       const created: CustomPackageRequest = {
         ...req,
@@ -942,19 +1154,30 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           day: 'numeric',
           year: 'numeric',
         }),
-        status: 'Submitted · Winter Park Reviewing',
+        status: 'Draft saved on this phone · not sent',
       };
       persist((prev) => ({
         ...prev,
         customRequests: [created, ...prev.customRequests],
       }));
-      showToast('Custom package request sent to Dean Strong team');
       return created;
     },
-    [persist, showToast]
+    [persist]
   );
 
-  // Social Community & Message Board Actions
+  const markCustomPackageEmailed = useCallback(
+    (id: string, via: 'email' | 'shared' = 'email') =>
+      persist((prev) => ({
+        ...prev,
+        customRequests: prev.customRequests.map((r) =>
+          r.id === id
+            ? { ...r, status: via === 'email' ? 'Opened in your email app' : 'Shared from this phone' }
+            : r
+        ),
+      })),
+    [persist]
+  );
+
   const updateRiderProfile = useCallback(
     (patch: Partial<RiderProfileInfo>) =>
       persist((prev) => ({
@@ -970,15 +1193,15 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         ...post,
         id: 'post-' + Date.now(),
         timestamp: 'Just now',
-        likes: 1,
-        likedByMe: true,
+        likes: 0,
+        likedByMe: false,
         comments: [],
       };
       persist((prev) => ({
         ...prev,
         clubPosts: [nextPost, ...prev.clubPosts],
       }));
-      showToast('Published to Dean Strong Rider Club');
+      showToast('Posted to the Rider Club');
     },
     [persist, showToast]
   );
@@ -986,20 +1209,6 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const acceptClubRules = useCallback(() => {
     persist((prev) => ({ ...prev, clubRulesAccepted: true }));
   }, [persist]);
-
-  const reportClubPost = useCallback(
-    (postId: string, reason: string) => {
-      persist((prev) => ({
-        ...prev,
-        hiddenPostIds: prev.hiddenPostIds.includes(postId)
-          ? prev.hiddenPostIds
-          : [...prev.hiddenPostIds, postId],
-      }));
-      // Backend hook: POST /moderation/reports { postId, reason } → Dean Strong moderators (24h review).
-      showToast(`Reported (${reason}). Hidden for you — our moderators review within 24h.`);
-    },
-    [persist, showToast]
-  );
 
   const hideClubPost = useCallback(
     (postId: string) => {
@@ -1010,6 +1219,21 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
           : [...prev.hiddenPostIds, postId],
       }));
       showToast('Post hidden from your feed');
+    },
+    [persist, showToast]
+  );
+
+  const reportClubPost = useCallback(
+    (postId: string, reason: string) => {
+      persist((prev) => ({
+        ...prev,
+        hiddenPostIds: prev.hiddenPostIds.includes(postId)
+          ? prev.hiddenPostIds
+          : [...prev.hiddenPostIds, postId],
+      }));
+      // Reports are only hidden locally until the Club backend exists; the Club screen
+      // offers to email the report to Dean Strong.
+      showToast(`Hidden on this phone (${reason}).`, 'info');
     },
     [persist, showToast]
   );
@@ -1106,7 +1330,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         boardThreads: [rec, ...prev.boardThreads],
       }));
-      showToast('Posted topic to Rider Message Board');
+      showToast('Posted topic to the Rider Message Board');
     },
     [persist, showToast]
   );
@@ -1138,6 +1362,16 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [persist]
   );
 
+  const eraseLocalData = useCallback(async () => {
+    await clearGpsLocalData();
+    await AsyncStorage.multiRemove([APP_STORAGE_KEY, ...LEGACY_STORAGE_KEYS]);
+    skipNextSaveRef.current = true;
+    // A fresh object so the save effect always runs once (and skips this write).
+    setState({ ...DEFAULT_PERSISTED });
+    setCart(null);
+    setPrefillCustomQuote(null);
+  }, []);
+
   return (
     <AppStateContext.Provider
       value={{
@@ -1145,7 +1379,9 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         skis: state.skis,
         activeSki,
         activePlatform,
-        filterByActiveSki: state.filterByActiveSki,
+        skiPromptSeen: state.skiPromptSeen,
+        markSkiPromptSeen,
+        filterByActiveSki: state.filterByActiveSki && Boolean(activePlatform),
         setFilterByActiveSki,
         setActiveSkiId,
         addSki,
@@ -1161,6 +1397,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         addLinesToCart,
         setCartLineQty,
         removeCartLine,
+        refreshCart,
         openShopifyCheckout,
         shopIntent,
         requestShopFilter,
@@ -1168,13 +1405,13 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         requestGarageSubTab,
         accountIntent,
         requestAccountSection,
-        buildList: state.buildList || [],
+        buildList: state.buildList,
         toggleBuildListItem,
         removeBuildListItem,
         clearBuildList,
         addBuildListToCart,
-        reflashSubmissions: state.reflashSubmissions || [],
-        submitReflashSpecForm,
+        reflashSubmissions: state.reflashSubmissions,
+        saveReflashSpecSheet,
         prefillCustomQuote,
         setPrefillCustomQuote,
         dealerEnabled: state.dealerEnabled,
@@ -1189,19 +1426,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         clearDealerQuickOrder,
         pushDealerQuickOrderToCart,
         rewardsEmail: state.rewardsEmail,
-        pointsBalance: state.pointsBalance,
         pushTopics: state.pushTopics,
         setRewardsEmail,
         togglePushTopic,
-        awardPoints,
-        ecuFlashes: state.ecuFlashes,
+        ecuCodes: state.ecuCodes,
         activeEcuCode: state.activeEcuCode,
         setActiveEcuCode,
-        linkEcuFlashByCode,
-        saveBenchEcuFlash,
+        saveEcuCode,
+        removeEcuCode,
         customRequests: state.customRequests,
-        submitCustomPackage,
-        riderProfile: state.riderProfile,
+        saveCustomPackageRequest,
+        markCustomPackageEmailed,
+        riderProfile: { ...state.riderProfile, verifiedPeakMph },
         updateRiderProfile,
         clubPosts: state.clubPosts,
         addClubPost,
@@ -1210,16 +1446,18 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
         boardThreads: state.boardThreads,
         addBoardThread,
         addBoardReply,
-        hiddenPostIds: state.hiddenPostIds || [],
-        blockedHandles: state.blockedHandles || [],
-        clubRulesAccepted: Boolean(state.clubRulesAccepted),
+        hiddenPostIds: state.hiddenPostIds,
+        blockedHandles: state.blockedHandles,
+        clubRulesAccepted: state.clubRulesAccepted,
         acceptClubRules,
         reportClubPost,
         hideClubPost,
         deleteClubPost,
         blockRider,
         unblockRider,
+        eraseLocalData,
         toastMessage,
+        toastTone,
         showToast,
         dismissToast,
       }}

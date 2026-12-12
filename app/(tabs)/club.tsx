@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  Linking,
   Platform,
   Image,
   Modal,
@@ -15,12 +16,15 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS, FONTS, RADIUS } from '../../src/theme/tokens';
+import { COLORS, FONTS, RADIUS, SHOP_CONFIG } from '../../src/theme/tokens';
 import { CommandHeader } from '../../src/components/CommandHeader';
-import { useAppState } from '../../src/context/AppStateContext';
+import { skiLabel, useAppState } from '../../src/context/AppStateContext';
+import { FEATURES } from '../../src/config/features';
 import { BoardThread, ClubPost } from '../../src/lib/communityData';
-import { BRAND_IMAGES } from '../../src/lib/storeCatalog';
+import { BRAND_IMAGES, CHAMPIONSHIP_YEARS } from '../../src/lib/storeCatalog';
+import { emailShop, handOffMessage } from '../../src/lib/sendToShop';
 
 const BANNER_MAP = {
   ramgeet: BRAND_IMAGES.raceRamgeet116Spray,
@@ -59,7 +63,142 @@ const BOARD_TOPICS: Array<'All' | BoardThread['topic']> = [
   'Lake Meetups',
 ];
 
+/**
+ * The Rider Club stays read-only until posts live on a server with moderation
+ * (see src/config/features.ts). Until then riders get their own GPS runs, the shop's race
+ * heritage, and real ways to reach the shop.
+ */
 export default function ClubTabScreen() {
+  return FEATURES.clubPosting ? <ClubCommunityScreen /> : <ClubHubScreen />;
+}
+
+function ClubHubScreen() {
+  const router = useRouter();
+  const { gpsRuns, showToast } = useAppState();
+  const myRuns = useMemo(
+    () =>
+      gpsRuns
+        .filter((r) => r.verifiedGps === true)
+        .sort((a, b) => b.peakMph - a.peakMph)
+        .slice(0, 5),
+    [gpsRuns]
+  );
+
+  const handleEmailShop = async () => {
+    const result = await emailShop('Rider Club', '');
+    if (result !== 'email') showToast(handOffMessage(result), result === 'failed' ? 'error' : 'info');
+  };
+
+  return (
+    <SafeAreaView style={styles.safeTop} edges={['top']}>
+      <CommandHeader title="Rider Club" subtitle="Your Runs · Race Heritage · The Shop" />
+      <View style={styles.canvas}>
+        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          <View style={hub.card}>
+            <Text style={hub.eyebrow}>MY TOP GPS RUNS</Text>
+            {myRuns.length === 0 ? (
+              <>
+                <Text style={hub.title}>No GPS runs yet</Text>
+                <Text style={hub.body}>
+                  Record a top-speed run with your phone&apos;s GPS. Your best runs show up here,
+                  and you can turn any of them into a Speed Card to share.
+                </Text>
+              </>
+            ) : (
+              myRuns.map((run, idx) => (
+                <View key={run.id} style={hub.runRow}>
+                  <Text style={hub.runRank}>{idx + 1}</Text>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={hub.runMph}>{run.peakMph.toFixed(1)} MPH</Text>
+                    <Text style={hub.runMeta} numberOfLines={1}>
+                      {[
+                        run.skiName,
+                        run.zeroTo60Sec !== null ? `0–60 ${run.zeroTo60Sec}s` : '',
+                        run.timestamp,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </Text>
+                  </View>
+                </View>
+              ))
+            )}
+            <Pressable onPress={() => router.push('/(tabs)/gps')} style={hub.primaryBtn}>
+              <Ionicons name="speedometer-outline" size={16} color={COLORS.white} />
+              <Text style={hub.primaryBtnTxt}>
+                {myRuns.length === 0 ? 'Record a GPS Run' : 'Open GPS & Speed Cards'}
+              </Text>
+            </Pressable>
+          </View>
+
+          <Pressable onPress={() => router.push('/winners-circle')} style={hub.card}>
+            <Text style={hub.eyebrow}>DEAN&apos;S TEAM RACE HERITAGE</Text>
+            <Text style={hub.title}>Winner&apos;s Circle</Text>
+            <Text style={hub.body}>
+              Pro Stock world titles in {CHAMPIONSHIP_YEARS.join(', ')}, built out of the Winter
+              Park shop.
+            </Text>
+            <Text style={hub.link}>See the race history →</Text>
+          </Pressable>
+
+          <View style={hub.card}>
+            <Text style={hub.eyebrow}>RIDER POSTS</Text>
+            <Text style={hub.title}>Coming to the app</Text>
+            <Text style={hub.body}>
+              Rider posts and the message board will open once the shop can host and moderate
+              them. Until then, share your Speed Cards and tag the shop, or follow along here:
+            </Text>
+            <View style={hub.btnRow}>
+              <Pressable
+                onPress={() =>
+                  WebBrowser.openBrowserAsync('https://www.instagram.com/deanstrongcc').catch(() => {})
+                }
+                style={hub.outlineBtn}
+                accessibilityRole="link"
+              >
+                <Ionicons name="logo-instagram" size={16} color={COLORS.navy} />
+                <Text style={hub.outlineBtnTxt}>Instagram</Text>
+              </Pressable>
+              <Pressable
+                onPress={() =>
+                  WebBrowser.openBrowserAsync('https://www.facebook.com/deanstrongcc').catch(() => {})
+                }
+                style={hub.outlineBtn}
+                accessibilityRole="link"
+              >
+                <Ionicons name="logo-facebook" size={16} color={COLORS.navy} />
+                <Text style={hub.outlineBtnTxt}>Facebook</Text>
+              </Pressable>
+            </View>
+          </View>
+
+          <View style={hub.card}>
+            <Text style={hub.eyebrow}>TALK TO THE SHOP</Text>
+            <Text style={hub.body}>
+              Build questions, race setups and ECU tunes: call or text {SHOP_CONFIG.phoneDisplay}{' '}
+              or email the Winter Park team.
+            </Text>
+            <View style={hub.btnRow}>
+              <Pressable
+                onPress={() => Linking.openURL(SHOP_CONFIG.phoneTel).catch(() => {})}
+                style={hub.outlineBtn}
+              >
+                <Ionicons name="call-outline" size={16} color={COLORS.navy} />
+                <Text style={hub.outlineBtnTxt}>Call</Text>
+              </Pressable>
+              <Pressable onPress={handleEmailShop} style={hub.outlineBtn}>
+                <Ionicons name="mail-outline" size={16} color={COLORS.navy} />
+                <Text style={hub.outlineBtnTxt}>Email</Text>
+              </Pressable>
+            </View>
+          </View>
+        </ScrollView>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+function ClubCommunityScreen() {
   const router = useRouter();
   const {
     activeSki,
@@ -178,7 +317,7 @@ export default function ClubTabScreen() {
       authorHandle: riderProfile.handle,
       authorBadge: riderProfile.badge,
       homeLake: riderProfile.homeLake,
-      skiModel: `${activeSki.year} ${activeSki.nickname}`,
+      skiModel: skiLabel(activeSki),
       category: newCategory,
       caption: clean,
       photoUri: newPhotoUri || undefined,
@@ -194,7 +333,9 @@ export default function ClubTabScreen() {
           ? {
               peakMph: latestRun.peakMph,
               zeroTo60Sec: latestRun.zeroTo60Sec,
-              setupSummary: activeSki.mods.slice(0, 3).join(' · ') || activeSki.ecuStage,
+              setupSummary: activeSki
+                ? activeSki.mods.slice(0, 3).join(' · ') || activeSki.ecuStage
+                : '',
               ecuCode: activeEcuCode || undefined,
             }
           : undefined,
@@ -219,7 +360,7 @@ export default function ClubTabScreen() {
   };
 
   const handleSharePost = async (post: ClubPost) => {
-    const text = `${post.authorName} (${post.authorHandle}) on Dean Strong Rider Club: ${post.caption}${post.gpsBadge ? ` — ${post.gpsBadge.peakMph.toFixed(1)} MPH Verified GPS!` : ''} #DeanStrong`;
+    const text = `${post.authorName} (${post.authorHandle}) on Dean Strong Rider Club: ${post.caption}${post.gpsBadge ? ` (${post.gpsBadge.peakMph.toFixed(1)} MPH by phone GPS)` : ''} #DeanStrong`;
     try {
       await Share.share({ message: text });
     } catch {
@@ -245,16 +386,20 @@ export default function ClubTabScreen() {
             style={({ pressed }) => [styles.myProfileCard, pressed && styles.pressed]}
           >
             <View style={styles.myAvatar}>
-              <Text style={styles.myAvatarPlate}>#48</Text>
+              <Text style={styles.myAvatarPlate}>
+                {getRacePlate(riderProfile.handle, riderProfile.displayName)}
+              </Text>
             </View>
             <View style={{ flex: 1, minWidth: 0 }}>
               <View style={styles.myNameRow}>
                 <Text style={styles.myName} numberOfLines={1}>
                   {riderProfile.displayName}
                 </Text>
-                <View style={styles.ecuMiniPill}>
-                  <Text style={styles.ecuMiniText}>ECU #{activeEcuCode}</Text>
-                </View>
+                {activeEcuCode ? (
+                  <View style={styles.ecuMiniPill}>
+                    <Text style={styles.ecuMiniText}>ECU #{activeEcuCode}</Text>
+                  </View>
+                ) : null}
               </View>
               <Text style={styles.myMeta} numberOfLines={1}>
                 {riderProfile.handle} · {riderProfile.homeLake}
@@ -733,7 +878,8 @@ export default function ClubTabScreen() {
                     Attach Latest GPS Badge ({latestRun.peakMph.toFixed(1)} MPH)
                   </Text>
                   <Text style={styles.attachSub}>
-                    Includes ECU #{activeEcuCode} &amp; {activeSki.nickname} setup
+                    Includes your {skiLabel(activeSki) || 'ski'} setup
+                    {activeEcuCode ? ` and ECU #${activeEcuCode}` : ''}
                   </Text>
                 </View>
                 <Switch
@@ -1819,5 +1965,108 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.82,
+  },
+});
+
+const hub = StyleSheet.create({
+  card: {
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.sm,
+    padding: 14,
+    gap: 8,
+  },
+  eyebrow: {
+    color: COLORS.red,
+    fontFamily: FONTS.monoBold,
+    fontSize: 10.5,
+    fontWeight: '700',
+    letterSpacing: 0.9,
+  },
+  title: {
+    color: COLORS.ink,
+    fontFamily: FONTS.displayBold,
+    fontSize: 22,
+    lineHeight: 24,
+    fontWeight: '700',
+  },
+  body: {
+    color: COLORS.inkSoft,
+    fontFamily: FONTS.regular,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  link: {
+    color: COLORS.navy,
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  runRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+  },
+  runRank: {
+    width: 22,
+    color: COLORS.muted,
+    fontFamily: FONTS.monoBold,
+    fontSize: 15,
+    fontWeight: '700',
+    textAlign: 'center',
+  },
+  runMph: {
+    color: COLORS.ink,
+    fontFamily: FONTS.monoBold,
+    fontSize: 18,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  runMeta: {
+    color: COLORS.muted,
+    fontFamily: FONTS.regular,
+    fontSize: 12,
+  },
+  primaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    minHeight: 46,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COLORS.red,
+    marginTop: 4,
+  },
+  primaryBtnTxt: {
+    color: COLORS.white,
+    fontFamily: FONTS.bold,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  btnRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  outlineBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 44,
+    borderRadius: RADIUS.sm,
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    backgroundColor: COLORS.surface,
+  },
+  outlineBtnTxt: {
+    color: COLORS.navy,
+    fontFamily: FONTS.bold,
+    fontSize: 13,
+    fontWeight: '700',
   },
 });

@@ -1,261 +1,144 @@
-import React, { useMemo, useState } from 'react';
-import {
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import React, { useState } from 'react';
+import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { CARD_SHADOW, COLORS, FONTS, RADIUS, SHOP_CONFIG } from '../theme/tokens';
-import { useAppState } from '../context/AppStateContext';
+import { SavedEcuCode, useAppState } from '../context/AppStateContext';
+import { emailShop, handOffMessage } from '../lib/sendToShop';
 
 interface EcuReflashVaultPanelProps {
   showMailInSlip?: boolean;
   compactTitle?: boolean;
 }
 
-const SAMPLE_CODES = [
-  { code: '3190', tag: 'RXP-X 325' },
-  { code: '5512', tag: 'FX SVHO' },
-  { code: '6040', tag: 'VX/FX HO' },
-];
-
+/**
+ * My ECU Codes: riders save the 4-digit code the Winter Park bench gives a tuned ECU so it's
+ * at hand when they call or email. The tune details stay with the shop; nothing here is
+ * looked up or sent anywhere until the rider chooses to email the shop.
+ */
 export function EcuReflashVaultPanel({
   showMailInSlip = true,
   compactTitle = false,
 }: EcuReflashVaultPanelProps) {
   const router = useRouter();
-  const {
-    activeSki,
-    activePlatform,
-    ecuFlashes,
-    activeEcuCode,
-    setActiveEcuCode,
-    linkEcuFlashByCode,
-    saveBenchEcuFlash,
-    requestShopFilter,
-  } = useAppState();
+  const { activePlatform, ecuCodes, saveEcuCode, removeEcuCode, requestShopFilter } =
+    useAppState();
 
-  const [lookupCode, setLookupCode] = useState('');
+  const [code, setCode] = useState('');
+  const [note, setNote] = useState('');
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
-  const [loaderOpen, setLoaderOpen] = useState(false);
 
-  // Shop Bench Loader form fields (so Dustin's team can load a customer's 4-digit ECU specs)
-  const [benchCode, setBenchCode] = useState('');
-  const [benchLabel, setBenchLabel] = useState('');
-  const [benchHull, setBenchHull] = useState(activePlatform.name);
-  const [benchStage, setBenchStage] = useState('Stage 3 · Pump Gas');
-  const [benchRpm, setBenchRpm] = useState('8650');
-  const [benchBoost, setBenchBoost] = useState('15.5 PSI');
-  const [benchOctane, setBenchOctane] = useState('93 Octane Pump Gas');
-  const [benchImpeller, setBenchImpeller] = useState('Solas Concord 13/18');
-  const [benchMods, setBenchMods] = useState(
-    'Cold Air Filter Kit, High-Flow Intercooler, NGK 92038 Plugs @ 0.024"'
-  );
-  const [benchNotes, setBenchNotes] = useState('');
-
-  const selectedFlash = useMemo(() => {
-    return ecuFlashes.find((f) => f.code === activeEcuCode) || ecuFlashes[0];
-  }, [ecuFlashes, activeEcuCode]);
-
-  const handleLinkCode = (codeToUse?: string) => {
-    const raw = typeof codeToUse === 'string' ? codeToUse : lookupCode;
-    const res = linkEcuFlashByCode(raw);
+  const handleSave = () => {
+    const res = saveEcuCode(code, note);
     setFeedback({ ok: res.ok, text: res.message });
-    if (res.ok) setLookupCode('');
+    if (res.ok) {
+      setCode('');
+      setNote('');
+    }
   };
 
-  const handleSaveBenchFlash = () => {
-    const cleanCode = benchCode.replace(/\D/g, '').slice(0, 4);
-    if (cleanCode.length !== 4) {
-      setFeedback({ ok: false, text: 'Assign an exact 4-digit ECU code (e.g. 8842) before saving.' });
-      return;
+  const emailAboutCode = async (rec: SavedEcuCode) => {
+    const about = rec.skiLabel ? ` (${rec.skiLabel})` : '';
+    const result = await emailShop(
+      `Question about my ECU #${rec.code}`,
+      `Hi Dean Strong bench team,\n\nI have a question about my ECU #${rec.code}${about}:\n\n\n\nSent from the Dean Strong app`
+    );
+    if (result !== 'email') {
+      setFeedback({ ok: result === 'shared', text: handOffMessage(result) });
     }
-    const parsedMods = benchMods
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-
-    saveBenchEcuFlash({
-      code: cleanCode,
-      label: benchLabel.trim() || `${benchHull.trim() || 'Custom PWC'} · ${benchStage.trim() || 'Custom Map'}`,
-      hullModel: benchHull.trim() || activePlatform.name,
-      stage: benchStage.trim() || 'Dean Strong Custom Bench Tune',
-      revLimitRpm: Math.max(7000, Number(benchRpm) || 8500),
-      boostTargetPsi: benchBoost.trim() || '14.5 PSI',
-      fuelOctane: benchOctane.trim() || '93 Octane Pump Gas',
-      impellerRec: benchImpeller.trim() || 'Solas Concord 13/18',
-      requiredMods: parsedMods.length ? parsedMods : ['Dean Strong Verified Setup'],
-      benchDate: new Date().toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      }),
-      technician: "Dean's Team Bench · Winter Park, FL",
-      benchNotes:
-        benchNotes.trim() ||
-        'Loaded via Winter Park ECU Bench Vault. Verify fresh plugs & octane before WOT pulls.',
-    });
-
-    setFeedback({ ok: true, text: `Loaded ECU #${cleanCode} specs onto customer profile.` });
-    setBenchCode('');
-    setBenchLabel('');
-    setBenchNotes('');
-    setLoaderOpen(false);
   };
 
   return (
     <View style={styles.wrap}>
-      {/* 4-Digit Code Vault Header & Switcher */}
       <View style={[styles.vaultCard, CARD_SHADOW]}>
         <View style={styles.vaultHead}>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={styles.eyebrow}>4-DIGIT ECU REFLASH VAULT</Text>
+            <Text style={styles.eyebrow}>SAVED ON THIS PHONE</Text>
             <Text style={compactTitle ? styles.titleCompact : styles.title}>
-              My ECU Reflash Specs ({ecuFlashes.length})
+              My ECU Codes ({ecuCodes.length})
             </Text>
             <Text style={styles.sub}>
-              Pick a 4-digit code assigned by our Winter Park bench to inspect your tune specs.
+              Save the 4-digit code the Winter Park bench gave your tuned ECU, so it&apos;s handy
+              when you call or email about your tune.
             </Text>
           </View>
           <View style={styles.codeCounterBadge}>
             <Ionicons name="hardware-chip" size={16} color={COLORS.goldBright} />
-            <Text style={styles.codeCounterText}>#{selectedFlash?.code ?? '----'}</Text>
           </View>
         </View>
 
-        {/* Horizontal 4-Digit Code Selector Pills */}
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.codePillsRow}
-        >
-          {ecuFlashes.map((flash) => {
-            const active = flash.code === selectedFlash?.code;
-            return (
-              <Pressable
-                key={flash.code}
-                onPress={() => setActiveEcuCode(flash.code)}
-                style={[styles.codePill, active && styles.codePillActive]}
-              >
-                <View style={styles.codePillTop}>
-                  <Ionicons
-                    name="flash"
-                    size={13}
-                    color={active ? COLORS.goldBright : COLORS.red}
-                  />
-                  <Text style={[styles.codePillNum, active && styles.codePillNumActive]}>
-                    #{flash.code}
+        {ecuCodes.length === 0 ? (
+          <Text style={styles.emptyNote}>No ECU codes saved yet.</Text>
+        ) : (
+          <View style={styles.codeList}>
+            {ecuCodes.map((rec) => (
+              <View key={rec.code} style={styles.codeRow}>
+                <View style={styles.specCodeTag}>
+                  <Text style={styles.specCodeTagText}>#{rec.code}</Text>
+                </View>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={styles.codeRowTitle} numberOfLines={2}>
+                    {rec.note || rec.skiLabel || 'Dean Strong ECU'}
+                  </Text>
+                  <Text style={styles.codeRowMeta} numberOfLines={1}>
+                    {[rec.note ? rec.skiLabel : '', `Saved ${new Date(rec.savedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}`]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </Text>
                 </View>
-                <Text
-                  style={[styles.codePillSub, active && styles.codePillSubActive]}
-                  numberOfLines={2}
+                <Pressable
+                  onPress={() => emailAboutCode(rec)}
+                  hitSlop={6}
+                  style={styles.rowIconBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Email the shop about ECU ${rec.code}`}
                 >
-                  {flash.stage}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
-
-        {/* Active 4-Digit Reflash Full Spec Sheet */}
-        {selectedFlash ? (
-          <View style={styles.specSheet}>
-            <View style={styles.specHeader}>
-              <View style={styles.specCodeTag}>
-                <Text style={styles.specCodeTagText}>CODE #{selectedFlash.code}</Text>
+                  <Ionicons name="mail-outline" size={18} color={COLORS.navy} />
+                </Pressable>
+                <Pressable
+                  onPress={() => removeEcuCode(rec.code)}
+                  hitSlop={6}
+                  style={styles.rowIconBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ECU ${rec.code}`}
+                >
+                  <Ionicons name="trash-outline" size={18} color={COLORS.muted} />
+                </Pressable>
               </View>
-              <Text style={styles.specDate}>{selectedFlash.benchDate}</Text>
-            </View>
-
-            <Text style={styles.specTitle}>{selectedFlash.label}</Text>
-            <Text style={styles.specHull}>
-              {selectedFlash.hullModel} · {selectedFlash.stage}
-            </Text>
-
-            <View style={styles.specGrid}>
-              <View style={styles.specTile}>
-                <Text style={styles.specTileLbl}>REV LIMIT</Text>
-                <Text style={styles.specTileVal}>
-                  {selectedFlash.revLimitRpm.toLocaleString('en-US')} RPM
-                </Text>
-              </View>
-              <View style={styles.specTile}>
-                <Text style={styles.specTileLbl}>BOOST TARGET</Text>
-                <Text style={styles.specTileVal}>{selectedFlash.boostTargetPsi}</Text>
-              </View>
-              <View style={styles.specTile}>
-                <Text style={styles.specTileLbl}>FUEL OCTANE</Text>
-                <Text style={styles.specTileVal}>{selectedFlash.fuelOctane}</Text>
-              </View>
-              <View style={styles.specTile}>
-                <Text style={styles.specTileLbl}>IMPELLER REC</Text>
-                <Text style={styles.specTileVal}>{selectedFlash.impellerRec}</Text>
-              </View>
-            </View>
-
-            <View style={styles.modsBlock}>
-              <Text style={styles.modsHeading}>Required Supporting Setup</Text>
-              {selectedFlash.requiredMods.map((mod, idx) => (
-                <View key={`${selectedFlash.code}-mod-${idx}`} style={styles.modRow}>
-                  <Ionicons name="checkmark-circle" size={14} color={COLORS.greenBright} />
-                  <Text style={styles.modText}>{mod}</Text>
-                </View>
-              ))}
-            </View>
-
-            <View style={styles.notesBox}>
-              <View style={styles.notesHead}>
-                <Ionicons name="document-text-outline" size={14} color={COLORS.navy} />
-                <Text style={styles.notesHeading}>Winter Park Bench Notes</Text>
-              </View>
-              <Text style={styles.notesBody}>{selectedFlash.benchNotes}</Text>
-              <Text style={styles.notesTech}>Verified by: {selectedFlash.technician}</Text>
-            </View>
+            ))}
           </View>
-        ) : null}
+        )}
 
-        {/* Consolidate 4-Digit Flash Code Linking & Bench Loader */}
         <View style={styles.lookupBox}>
-          <Text style={styles.lookupTitle}>Add / Link 4-Digit ECU Code</Text>
+          <Text style={styles.lookupTitle}>Add an ECU Code</Text>
           <View style={styles.lookupRow}>
             <TextInput
-              value={lookupCode}
-              onChangeText={(txt) => setLookupCode(txt.replace(/\D/g, '').slice(0, 4))}
-              placeholder="4-digit code (e.g. 3190)"
+              value={code}
+              onChangeText={(txt) => setCode(txt.replace(/\D/g, '').slice(0, 4))}
+              placeholder="4-digit code"
               placeholderTextColor={COLORS.muted}
-              keyboardType="numeric"
+              keyboardType="number-pad"
               maxLength={4}
               style={styles.lookupInput}
               returnKeyType="done"
-              onSubmitEditing={() => handleLinkCode()}
+              onSubmitEditing={handleSave}
+              accessibilityLabel="4-digit ECU code"
             />
             <Pressable
-              onPress={() => handleLinkCode()}
+              onPress={handleSave}
               style={({ pressed }) => [styles.lookupBtn, pressed && styles.pressed]}
             >
-              <Text style={styles.lookupBtnText}>Load Code</Text>
+              <Text style={styles.lookupBtnText}>Save</Text>
             </Pressable>
           </View>
-
-          <View style={styles.sampleRow}>
-            <Text style={styles.samplePrefix}>Bench demo codes:</Text>
-            {SAMPLE_CODES.map((sc) => (
-              <Pressable
-                key={sc.code}
-                onPress={() => handleLinkCode(sc.code)}
-                style={styles.sampleChip}
-              >
-                <Text style={styles.sampleChipText}>
-                  #{sc.code} · {sc.tag}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
+          <TextInput
+            value={note}
+            onChangeText={setNote}
+            placeholder="Note (optional), e.g. 93 octane map, June 2026"
+            placeholderTextColor={COLORS.muted}
+            style={styles.noteInput}
+            maxLength={80}
+          />
 
           {feedback ? (
             <View style={[styles.fbBox, !feedback.ok && styles.fbBoxWarn]}>
@@ -271,143 +154,40 @@ export function EcuReflashVaultPanel({
           ) : null}
 
           <Pressable
-            onPress={() => setLoaderOpen((v) => !v)}
-            style={styles.benchLoaderToggle}
+            onPress={() => Linking.openURL(SHOP_CONFIG.phoneTel).catch(() => {})}
+            style={styles.callRow}
+            accessibilityRole="button"
           >
-            <View style={styles.benchLoaderToggleLeft}>
-              <Ionicons name="construct-outline" size={15} color={COLORS.navy} />
-              <Text style={styles.benchLoaderToggleText}>
-                Winter Park Bench Loader (Shop Staff Upload)
-              </Text>
-            </View>
-            <Ionicons
-              name={loaderOpen ? 'chevron-up' : 'chevron-down'}
-              size={16}
-              color={COLORS.navy}
-            />
+            <Ionicons name="call-outline" size={15} color={COLORS.navy} />
+            <Text style={styles.callRowText}>
+              Questions about a tune? Call or text {SHOP_CONFIG.phoneDisplay}
+            </Text>
           </Pressable>
         </View>
-
-        {loaderOpen ? (
-          <View style={styles.benchForm}>
-            <View style={styles.twoCol}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.fLabel}>4-Digit ECU Code *</Text>
-                <TextInput
-                  value={benchCode}
-                  onChangeText={(t) => setBenchCode(t.replace(/\D/g, '').slice(0, 4))}
-                  placeholder="e.g. 8842"
-                  placeholderTextColor={COLORS.muted}
-                  keyboardType="numeric"
-                  maxLength={4}
-                  style={styles.fInput}
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.fLabel}>Rev Limit (RPM)</Text>
-                <TextInput
-                  value={benchRpm}
-                  onChangeText={setBenchRpm}
-                  keyboardType="numeric"
-                  style={styles.fInput}
-                />
-              </View>
-            </View>
-
-            <Text style={styles.fLabel}>Flash Title / Map Name</Text>
-            <TextInput
-              value={benchLabel}
-              onChangeText={setBenchLabel}
-              placeholder="e.g. GP1800R SVHO · Stage 4 E85 Map"
-              placeholderTextColor={COLORS.muted}
-              style={styles.fInput}
-            />
-
-            <View style={styles.twoCol}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.fLabel}>Hull Model</Text>
-                <TextInput value={benchHull} onChangeText={setBenchHull} style={styles.fInput} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.fLabel}>Boost Target</Text>
-                <TextInput value={benchBoost} onChangeText={setBenchBoost} style={styles.fInput} />
-              </View>
-            </View>
-
-            <View style={styles.twoCol}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.fLabel}>Fuel Octane</Text>
-                <TextInput value={benchOctane} onChangeText={setBenchOctane} style={styles.fInput} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.fLabel}>Impeller Rec</Text>
-                <TextInput
-                  value={benchImpeller}
-                  onChangeText={setBenchImpeller}
-                  style={styles.fInput}
-                />
-              </View>
-            </View>
-
-            <Text style={styles.fLabel}>Stage / Setup Summary</Text>
-            <TextInput value={benchStage} onChangeText={setBenchStage} style={styles.fInput} />
-
-            <Text style={styles.fLabel}>Required Mods (comma-separated)</Text>
-            <TextInput
-              value={benchMods}
-              onChangeText={setBenchMods}
-              multiline
-              style={[styles.fInput, { minHeight: 54, textAlignVertical: 'top' }]}
-            />
-
-            <Text style={styles.fLabel}>Bench Technician Notes</Text>
-            <TextInput
-              value={benchNotes}
-              onChangeText={setBenchNotes}
-              placeholder="AFR verified, plug gap, break-in notes…"
-              placeholderTextColor={COLORS.muted}
-              multiline
-              style={[styles.fInput, { minHeight: 54, textAlignVertical: 'top' }]}
-            />
-
-            <Pressable
-              onPress={handleSaveBenchFlash}
-              style={({ pressed }) => [styles.saveBenchBtn, pressed && styles.pressed]}
-            >
-              <Ionicons name="cloud-upload-outline" size={16} color={COLORS.white} />
-              <Text style={styles.saveBenchBtnText}>Save 4-Digit Flash to Profile</Text>
-            </Pressable>
-          </View>
-        ) : null}
       </View>
 
-      {/* Mail-In ECU Shipping Worksheet */}
       {showMailInSlip ? (
         <View style={[styles.slipCard, CARD_SHADOW]}>
           <View style={styles.slipHeadRow}>
             <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={styles.slipEyebrow}>WINTER PARK MAIL-IN ECU BENCH</Text>
-              <Text style={styles.slipTitle}>Official ECU Shipping Worksheet</Text>
+              <Text style={styles.slipEyebrow}>MAIL-IN ECU SERVICE</Text>
+              <Text style={styles.slipTitle}>Ship Your ECU to the Bench</Text>
             </View>
             <Pressable onPress={() => router.push('/reflash')} style={styles.slipOpenFormBtn}>
-              <Text style={styles.slipOpenFormTxt}>Mail-In Form →</Text>
+              <Text style={styles.slipOpenFormTxt}>Spec Sheet →</Text>
             </Pressable>
           </View>
-          <Text style={styles.slipAddr}>
-            Dean&apos;s Team / {SHOP_CONFIG.storeName} · {SHOP_CONFIG.shopAddress} · Tech:{' '}
-            {SHOP_CONFIG.phoneDisplay}
-          </Text>
           <View style={styles.slipBox}>
-            <Text style={styles.slipLine}>
-              • Active Ski: {activeSki.year} {activePlatform.name}
-            </Text>
-            <Text style={styles.slipLine}>
-              • Active 4-Digit Flash: #{selectedFlash?.code ?? 'New Flash'}
-            </Text>
-            <Text style={styles.slipLine}>
-              • Turnaround: Same-day bench flash &amp; 4-digit spec upload
-            </Text>
+            {SHOP_CONFIG.ecuShipTo.map((line) => (
+              <Text key={line} style={styles.slipLine}>
+                {line}
+              </Text>
+            ))}
           </View>
+          <Text style={styles.slipAddr}>
+            Order first, then ship the ECU module alone with your order number on the box. Yamaha
+            reflashes ship back within a day of arrival; Sea-Doo 325 unlocks take 5–7 days.
+          </Text>
           <Pressable
             onPress={() => {
               requestShopFilter({ category: 'ecu-reflash', query: '' });
@@ -416,7 +196,9 @@ export function EcuReflashVaultPanel({
             style={({ pressed }) => [styles.ecuShopBtn, pressed && styles.pressed]}
           >
             <Ionicons name="flash" size={16} color={COLORS.white} />
-            <Text style={styles.ecuShopText}>Order {activePlatform.make} ECU Reflash</Text>
+            <Text style={styles.ecuShopText}>
+              Shop {activePlatform ? `${activePlatform.make} ` : ''}ECU Reflash
+            </Text>
           </Pressable>
         </View>
       ) : null}
@@ -484,69 +266,6 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.sm,
     flexShrink: 0,
   },
-  codeCounterText: {
-    color: COLORS.voltBg,
-    fontFamily: FONTS.monoBold,
-    fontSize: 13.5,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  codePillsRow: {
-    gap: 8,
-    paddingRight: 4,
-  },
-  codePill: {
-    minWidth: 128,
-    maxWidth: 170,
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    borderRadius: RADIUS.sm,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
-    gap: 2,
-  },
-  codePillActive: {
-    backgroundColor: COLORS.navy,
-    borderColor: COLORS.navy,
-  },
-  codePillTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  codePillNum: {
-    color: COLORS.ink,
-    fontFamily: FONTS.monoBold,
-    fontSize: 15,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  codePillNumActive: {
-    color: COLORS.white,
-  },
-  codePillSub: {
-    color: COLORS.muted,
-    fontFamily: FONTS.semi,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  codePillSubActive: {
-    color: '#DBEAFE',
-  },
-  specSheet: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.sm,
-    padding: 12,
-    gap: 10,
-  },
-  specHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
   specCodeTag: {
     backgroundColor: COLORS.voltBg,
     borderWidth: 1,
@@ -561,112 +280,6 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '800',
     letterSpacing: 0.4,
-  },
-  specDate: {
-    color: COLORS.muted,
-    fontFamily: FONTS.mono,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  specTitle: {
-    color: COLORS.ink,
-    fontFamily: FONTS.bold,
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  specHull: {
-    color: COLORS.inkSoft,
-    fontFamily: FONTS.semi,
-    fontSize: 12,
-    fontWeight: '600',
-    marginTop: -4,
-  },
-  specGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  specTile: {
-    width: '48%',
-    flexGrow: 1,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.sm,
-    padding: 9,
-    gap: 2,
-  },
-  specTileLbl: {
-    color: COLORS.muted,
-    fontFamily: FONTS.monoBold,
-    fontSize: 10,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-  },
-  specTileVal: {
-    color: COLORS.ink,
-    fontFamily: FONTS.monoBold,
-    fontSize: 12.5,
-    fontWeight: '800',
-  },
-  modsBlock: {
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.sm,
-    padding: 10,
-    gap: 5,
-  },
-  modsHeading: {
-    color: COLORS.ink,
-    fontFamily: FONTS.bold,
-    fontSize: 12,
-    fontWeight: '800',
-    marginBottom: 2,
-  },
-  modRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 6,
-  },
-  modText: {
-    flex: 1,
-    color: COLORS.inkSoft,
-    fontFamily: FONTS.regular,
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  notesBox: {
-    backgroundColor: COLORS.blueSoft,
-    borderWidth: 1,
-    borderColor: '#C5D5F3',
-    borderRadius: RADIUS.sm,
-    padding: 10,
-    gap: 4,
-  },
-  notesHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  notesHeading: {
-    color: COLORS.navy,
-    fontFamily: FONTS.bold,
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  notesBody: {
-    color: COLORS.inkSoft,
-    fontFamily: FONTS.regular,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  notesTech: {
-    color: COLORS.navy,
-    fontFamily: FONTS.monoBold,
-    fontSize: 10.5,
-    fontWeight: '700',
-    marginTop: 2,
   },
   lookupBox: {
     borderTopWidth: 1,
@@ -713,33 +326,6 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '800',
   },
-  sampleRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 6,
-  },
-  samplePrefix: {
-    color: COLORS.muted,
-    fontFamily: FONTS.bold,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  sampleChip: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    paddingHorizontal: 9,
-    minHeight: 34,
-    justifyContent: 'center',
-    borderRadius: RADIUS.sm,
-  },
-  sampleChipText: {
-    color: COLORS.inkSoft,
-    fontFamily: FONTS.monoBold,
-    fontSize: 10.5,
-    fontWeight: '700',
-  },
   fbBox: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -763,76 +349,6 @@ const styles = StyleSheet.create({
   },
   fbTextWarn: {
     color: COLORS.amberDark,
-  },
-  benchLoaderToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    borderRadius: RADIUS.sm,
-    paddingHorizontal: 11,
-    minHeight: 42,
-  },
-  benchLoaderToggleLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    flex: 1,
-  },
-  benchLoaderToggleText: {
-    color: COLORS.navy,
-    fontFamily: FONTS.bold,
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  benchForm: {
-    backgroundColor: COLORS.surfaceElevated,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: RADIUS.sm,
-    padding: 11,
-    gap: 8,
-  },
-  twoCol: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  fLabel: {
-    color: COLORS.inkSoft,
-    fontFamily: FONTS.bold,
-    fontSize: 11,
-    fontWeight: '700',
-    marginBottom: 3,
-  },
-  fInput: {
-    minHeight: 40,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.borderStrong,
-    borderRadius: RADIUS.sm,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    color: COLORS.ink,
-    fontFamily: FONTS.regular,
-    fontSize: 12.5,
-  },
-  saveBenchBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 7,
-    backgroundColor: COLORS.red,
-    borderRadius: RADIUS.sm,
-    minHeight: 44,
-    marginTop: 2,
-  },
-  saveBenchBtnText: {
-    color: COLORS.white,
-    fontFamily: FONTS.bold,
-    fontSize: 13,
-    fontWeight: '800',
   },
   slipCard: {
     backgroundColor: COLORS.surface,
@@ -913,5 +429,64 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.82,
+  },
+  emptyNote: {
+    color: COLORS.muted,
+    fontFamily: FONTS.regular,
+    fontSize: 13,
+  },
+  codeList: {
+    gap: 8,
+  },
+  codeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADIUS.sm,
+    padding: 10,
+    backgroundColor: COLORS.surface,
+  },
+  codeRowTitle: {
+    color: COLORS.ink,
+    fontFamily: FONTS.bold,
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  codeRowMeta: {
+    color: COLORS.muted,
+    fontFamily: FONTS.regular,
+    fontSize: 11.5,
+    marginTop: 1,
+  },
+  rowIconBtn: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  noteInput: {
+    borderWidth: 1,
+    borderColor: COLORS.borderStrong,
+    borderRadius: RADIUS.sm,
+    paddingHorizontal: 10,
+    minHeight: 42,
+    color: COLORS.ink,
+    fontFamily: FONTS.regular,
+    fontSize: 13,
+    backgroundColor: COLORS.surface,
+  },
+  callRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 4,
+  },
+  callRowText: {
+    color: COLORS.navy,
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    fontWeight: '700',
   },
 });

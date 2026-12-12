@@ -14,7 +14,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { COLORS, FONTS, RADIUS } from '../src/theme/tokens';
 import { CommandHeader } from '../src/components/CommandHeader';
 import { computeDealerNet, formatMoney } from '../src/lib/pricing';
-import { useAppState } from '../src/context/AppStateContext';
+import { skiLabel, useAppState } from '../src/context/AppStateContext';
 
 export default function BuildListScreen() {
   const router = useRouter();
@@ -27,6 +27,8 @@ export default function BuildListScreen() {
     setPrefillCustomQuote,
     activeSki,
   } = useAppState();
+  const addableCount = buildList.filter((b) => b.variantId).length;
+  const needsOptionCount = buildList.length - addableCount;
   const [busy, setBusy] = useState(false);
 
   const subtotal = useMemo(() => {
@@ -47,7 +49,9 @@ export default function BuildListScreen() {
 
   const handleRequestQuote = () => {
     const names = buildList.map((b) => `${b.title}${b.sku ? ` (#${b.sku})` : ''}`).join(', ');
-    setPrefillCustomQuote(`My Build List for ${activeSki.year} ${activeSki.nickname}: ${names}`);
+    setPrefillCustomQuote(
+      `My Build List${activeSki ? ` for ${skiLabel(activeSki)}` : ''}: ${names}`
+    );
     router.push('/custom-package');
   };
 
@@ -56,7 +60,9 @@ export default function BuildListScreen() {
       <CommandHeader
         showBack
         title="My Build List"
-        subtitle={`${buildList.length} Saved Part${buildList.length === 1 ? '' : 's'} · ${activeSki.nickname}`}
+        subtitle={`${buildList.length} Saved Part${buildList.length === 1 ? '' : 's'}${
+          activeSki ? ` · ${skiLabel(activeSki)}` : ''
+        }`}
       />
 
       <ScrollView
@@ -70,7 +76,7 @@ export default function BuildListScreen() {
             <Text style={styles.emptyTitle}>Your Build List is empty</Text>
             <Text style={styles.emptySub}>
               Tap the bookmark icon on any part in Shop, Stage Kits, or the Speed Estimator to save
-              parts for your build or send to Dustin for package pricing.
+              parts for your build, then add them to your cart or ask the shop for package pricing.
             </Text>
             <View style={styles.emptyBtns}>
               <Pressable onPress={() => router.push('/(tabs)/shop')} style={styles.primaryBtn}>
@@ -124,6 +130,9 @@ export default function BuildListScreen() {
                         {item.title}
                       </Text>
                       <Text style={styles.price}>{formatMoney(price)}</Text>
+                      {!item.variantId ? (
+                        <Text style={styles.vendor}>Choose an option on the part page to add it</Text>
+                      ) : null}
                     </View>
                   </Pressable>
 
@@ -146,7 +155,9 @@ export default function BuildListScreen() {
                 <>
                   <Ionicons name="cart" size={16} color={COLORS.white} />
                   <Text style={styles.primaryBtnTxt}>
-                    Add All Available to Cart ({formatMoney(subtotal)})
+                    {needsOptionCount > 0
+                      ? `Add ${addableCount} Part${addableCount === 1 ? '' : 's'} to Cart`
+                      : `Add All to Cart (${formatMoney(subtotal)})`}
                   </Text>
                 </>
               )}

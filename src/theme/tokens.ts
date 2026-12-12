@@ -93,12 +93,36 @@ export const CARD_SHADOW = {
   elevation: 2,
 } as const;
 
+/**
+ * Shopify supports each Storefront API version for about 12 months. When a version is
+ * retired, Shopify quietly serves the oldest supported one instead, so move this forward
+ * every year (versions ship in January, April, July and October).
+ */
+export const SHOPIFY_API_VERSION = '2026-10';
+
 export const SHOP_CONFIG = {
   storeName: 'Dean Strong Watercraft Performance',
   domain: 'deanstrong.cc',
-  storefrontApiUrl: 'https://deanstrong.cc/api/2025-10/graphql.json',
+  storefrontApiUrl: `https://deanstrong.cc/api/${SHOPIFY_API_VERSION}/graphql.json`,
+  /**
+   * Public Storefront API token from the Headless channel, set as
+   * EXPO_PUBLIC_SHOPIFY_STOREFRONT_TOKEN. Optional today, but Shopify documents product
+   * tags (used for dealer pricing and fitment) as needing it, and it raises rate limits.
+   */
+  storefrontToken: process.env.EXPO_PUBLIC_SHOPIFY_STOREFRONT_TOKEN ?? '',
+  /** Strong Points balance and reward claims live on the website account. */
+  rewardsUrl: 'https://deanstrong.cc/collections/rewards',
+  websiteUrl: 'https://deanstrong.cc',
   phoneDisplay: '689-205-7753',
   phoneTel: 'tel:6892057753',
   supportEmail: 'support@deanstrong.cc',
   shopAddress: '225 W Canton Ave, Ste 500, Winter Park, FL 32789',
+  /** Mail-in ECU address and the website's spec form, as deanstrong.cc/pages/reflash-order-form shows them. */
+  ecuShipTo: [
+    'Dean Strong Watercraft Performance',
+    'Attn: ECU Reflash Bench',
+    '225 W Canton Ave, Ste 500',
+    'Winter Park, FL 32789',
+  ],
+  reflashFormUrl: 'https://deanstrong.cc/pages/reflash-order-form',
 } as const;

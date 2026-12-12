@@ -9,7 +9,7 @@ import {
   computeStrongPointsForAmount,
   formatMoney,
 } from '../lib/pricing';
-import { evaluateFitment, getFulfillmentTag } from '../lib/fitment';
+import { evaluateFitment, fitmentTone, formatGainLabel, getFulfillmentTag } from '../lib/fitment';
 import { BRAND_IMAGES } from '../lib/storeCatalog';
 import { useAppState } from '../context/AppStateContext';
 
@@ -41,15 +41,20 @@ export function PartCard({
   const isDealerDiscounted = dealerEnabled && dealer.hasDealerDiscount;
   const displayPrice = isDealerDiscounted ? dealer.dealerPrice : product.price;
   const pts = isDealerDiscounted ? 0 : computeStrongPointsForAmount(displayPrice);
-  const fitment = evaluateFitment(product, activePlatform, activeSki.year);
+  const fitment = evaluateFitment(product, activePlatform, activeSki?.year);
+  const tone = fitmentTone(fitment.status);
   const fulfillment = getFulfillmentTag(product);
   const hasPhoto = Boolean(product.featuredImageUrl) && !imgFailed;
   const inBuildList = buildList.some((b) => b.handle === product.handle);
+  // Products with several options (size, color, pitch…) are chosen on the product page.
+  const needsOptions = product.variants.length > 1;
+  const gainText = highlightGain ? formatGainLabel(highlightGain) : '';
 
   const handleToggleBuild = () => {
     toggleBuildListItem({
       handle: product.handle,
-      variantId: product.primaryVariantId,
+      // Leave the variant blank when the shopper still has to pick an option.
+      variantId: needsOptions ? '' : product.primaryVariantId,
       title: product.title,
       vendor: product.vendor || 'Dean Strong',
       sku: product.primarySku || '',
@@ -60,26 +65,35 @@ export function PartCard({
     });
   };
 
+  const goDetail = () => {
+    router.push(`/product/${encodeURIComponent(product.handle)}`);
+  };
+
   const handleQuickAdd = async () => {
+    if (needsOptions) {
+      goDetail();
+      return;
+    }
     if (adding || !product.availableForSale || !product.primaryVariantId) return;
     setAdding(true);
     try {
-      await addProductToCart(
-        product,
-        product.primaryVariantId,
-        1,
-        fulfillment.isEcu ? 'bench' : 'ship'
-      );
-      setJustAdded(true);
-      setTimeout(() => setJustAdded(false), 1600);
+      const ok = await addProductToCart(product, product.primaryVariantId, 1);
+      if (ok) {
+        setJustAdded(true);
+        setTimeout(() => setJustAdded(false), 1600);
+      }
     } finally {
       setAdding(false);
     }
   };
 
-  const goDetail = () => {
-    router.push(`/product/${encodeURIComponent(product.handle)}`);
-  };
+  const ctaLabel = !product.availableForSale
+    ? 'Sold Out'
+    : justAdded
+      ? 'Added ✓'
+      : needsOptions
+        ? 'Choose Options'
+        : 'Add to Cart';
 
   if (variant === 'list') {
     return (
@@ -111,9 +125,9 @@ export function PartCard({
                   </View>
                 </View>
               )}
-              {highlightGain ? (
+              {gainText ? (
                 <View style={styles.gainBadgeAbs}>
-                  <Text style={styles.gainBadgeText}>{highlightGain}</Text>
+                  <Text style={styles.gainBadgeText}>{gainText}</Text>
                 </View>
               ) : null}
             </View>
@@ -140,7 +154,7 @@ export function PartCard({
                   ]}
                 />
                 <Text style={styles.specMetaText} numberOfLines={1}>
-                  {product.availableForSale ? 'In Stock' : 'Out of Stock'} · {fulfillment.label} · Winter Park, FL
+                  {product.availableForSale ? 'Available' : 'Sold out online'} · {fulfillment.label}
                 </Text>
               </View>
             </View>
@@ -149,36 +163,26 @@ export function PartCard({
           <View
             style={[
               styles.fitStrip,
-              fitment.status === 'exact'
-                ? styles.fitExact
-                : fitment.status === 'universal'
-                  ? styles.fitUni
-                  : styles.fitCheck,
+              tone === 'good' ? styles.fitExact : tone === 'neutral' ? styles.fitUni : styles.fitCheck,
             ]}
           >
             <Ionicons
               name={
-                fitment.status === 'exact'
+                tone === 'good'
                   ? 'checkmark-circle'
-                  : fitment.status === 'universal'
-                    ? 'shield-checkmark'
+                  : tone === 'neutral'
+                    ? 'help-circle-outline'
                     : 'information-circle'
               }
               size={14}
-              color={
-                fitment.status === 'exact'
-                  ? COLORS.green
-                  : fitment.status === 'universal'
-                    ? COLORS.navy
-                    : COLORS.amber
-              }
+              color={tone === 'good' ? COLORS.green : tone === 'neutral' ? COLORS.navy : COLORS.amber}
             />
             <Text
               style={[
                 styles.fitStripText,
-                fitment.status === 'exact'
+                tone === 'good'
                   ? styles.fitExactText
-                  : fitment.status === 'universal'
+                  : tone === 'neutral'
                     ? styles.fitUniText
                     : styles.fitCheckText,
               ]}
@@ -256,9 +260,7 @@ export function PartCard({
                     size={16}
                     color={COLORS.white}
                   />
-                  <Text style={styles.ctaText}>
-                    {!product.availableForSale ? 'Sold Out' : justAdded ? 'Added ✓' : 'Add to Cart'}
-                  </Text>
+                  <Text style={styles.ctaText}>{ctaLabel}</Text>
                 </>
               )}
             </Pressable>
@@ -295,9 +297,9 @@ export function PartCard({
               </View>
             </View>
           )}
-          {highlightGain ? (
+          {gainText ? (
             <View style={styles.compactGainPill}>
-              <Text style={styles.compactGainText}>{highlightGain}</Text>
+              <Text style={styles.compactGainText}>{gainText}</Text>
             </View>
           ) : null}
         </View>
@@ -305,19 +307,15 @@ export function PartCard({
         <View
           style={[
             styles.compactFitPill,
-            fitment.status === 'exact'
-              ? styles.fitExact
-              : fitment.status === 'universal'
-                ? styles.fitUni
-                : styles.fitCheck,
+            tone === 'good' ? styles.fitExact : tone === 'neutral' ? styles.fitUni : styles.fitCheck,
           ]}
         >
           <Text
             style={[
               styles.compactFitText,
-              fitment.status === 'exact'
+              tone === 'good'
                 ? styles.fitExactText
-                : fitment.status === 'universal'
+                : tone === 'neutral'
                   ? styles.fitUniText
                   : styles.fitCheckText,
             ]}
@@ -389,13 +387,19 @@ export function PartCard({
               !product.availableForSale && styles.ctaBtnDisabled,
               pressed && styles.pressed,
             ]}
-            accessibilityLabel={`Add ${product.title} to cart`}
+            accessibilityLabel={
+              needsOptions ? `Choose options for ${product.title}` : `Add ${product.title} to cart`
+            }
             accessibilityRole="button"
           >
             {adding ? (
               <ActivityIndicator size="small" color={COLORS.white} />
             ) : (
-              <Ionicons name={justAdded ? 'checkmark' : 'add'} size={18} color={COLORS.white} />
+              <Ionicons
+                name={justAdded ? 'checkmark' : needsOptions ? 'options-outline' : 'add'}
+                size={18}
+                color={COLORS.white}
+              />
             )}
           </Pressable>
         </View>

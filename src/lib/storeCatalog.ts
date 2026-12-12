@@ -705,6 +705,10 @@ export interface ReflashTierRow {
   builtFor: string;
   fuel: string;
   partsNeeded: string;
+  /** Turnaround as the store's own listing states it. */
+  turnaround: string;
+  /** Platform ids from pwcData this tune is built for (used to suggest a tier). */
+  platformIds: string[];
   fallbackPrice: number;
   dealerEcuEligible: boolean;
 }
@@ -717,6 +721,8 @@ export const REFLASH_TIERS: ReflashTierRow[] = [
     builtFor: 'Yamaha 1.8L HO / 1.9L HO & SHO stock or bolt-on builds',
     fuel: '91 octane (93+ for max timing)',
     partsNeeded: 'Stock or cold air intake + repitched Solas impeller',
+    turnaround: 'Ships back within 24 hours of arriving at the bench',
+    platformIds: ['yamaha-ho'],
     fallbackPrice: 550,
     dealerEcuEligible: true,
   },
@@ -727,6 +733,8 @@ export const REFLASH_TIERS: ReflashTierRow[] = [
     builtFor: 'Yamaha SVHO bolt-on & high-boost builds (8,350–9,300 RPM)',
     fuel: '91–93 octane pump gas or race fuel',
     partsNeeded: 'Power filter, ribbon delete & repitched Solas Concord prop',
+    turnaround: 'Same-day bench flash, free express return shipping',
+    platformIds: ['gp1800r-svho', 'fx-svho'],
     fallbackPrice: 550,
     dealerEcuEligible: true,
   },
@@ -737,6 +745,8 @@ export const REFLASH_TIERS: ReflashTierRow[] = [
     builtFor: '2024+ Sea-Doo RXP-X / RXT-X / GTX 325 Bosch MG1',
     fuel: '91–93 octane pump gas',
     partsNeeded: 'Full bench unlock, GPS governor removal & custom boost map',
+    turnaround: '5–7 days once your ECU arrives',
+    platformIds: ['seadoo-325'],
     fallbackPrice: 999,
     dealerEcuEligible: false,
   },

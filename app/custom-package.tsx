@@ -14,6 +14,28 @@ import { COLORS, FONTS, RADIUS, SHOP_CONFIG } from '../src/theme/tokens';
 import { CommandHeader } from '../src/components/CommandHeader';
 import { useAppState } from '../src/context/AppStateContext';
 import { PWC_PLATFORMS } from '../src/lib/pwcData';
+import type { CustomPackageRequest } from '../src/lib/communityData';
+import { emailShop, handOffMessage, HandOffResult } from '../src/lib/sendToShop';
+
+function packageEmail(req: CustomPackageRequest) {
+  const subject = `Custom Package Request: ${[req.year, req.watercraft].filter(Boolean).join(' ')}`;
+  const body = [
+    'Hi Dean Strong team,',
+    '',
+    'Please put together a custom performance package for my ski:',
+    '',
+    `Watercraft: ${[req.year, req.watercraft].filter(Boolean).join(' ')}`,
+    `Current setup: ${req.currentSetup}`,
+    `Goal: ${req.goal} (${req.targetMph})`,
+    `Fuel: ${req.fuelType}`,
+    `Budget: ${req.budget}`,
+    ...(req.riderName ? [`Name: ${req.riderName}`] : []),
+    `Best contact: ${req.contact}`,
+    '',
+    'Sent from the Dean Strong app',
+  ].join('\n');
+  return { subject, body };
+}
 
 const CURRENT_MOD_CHIPS = [
   'Stock OEM',
@@ -45,14 +67,15 @@ export default function CustomPackageScreen() {
     activePlatform,
     rewardsEmail,
     customRequests,
-    submitCustomPackage,
+    saveCustomPackageRequest,
+    markCustomPackageEmailed,
     prefillCustomQuote,
     setPrefillCustomQuote,
   } = useAppState();
 
-  const [watercraft, setWatercraft] = useState(activePlatform.name);
-  const [year, setYear] = useState(activeSki.year || '2024');
-  const [selectedMods, setSelectedMods] = useState<string[]>(['Power Filter / Intake']);
+  const [watercraft, setWatercraft] = useState(activePlatform?.name ?? '');
+  const [year, setYear] = useState(activeSki?.year ?? '');
+  const [selectedMods, setSelectedMods] = useState<string[]>([]);
   const [extraSetupNotes, setExtraSetupNotes] = useState(prefillCustomQuote || '');
   const [goalIdx, setGoalIdx] = useState(1);
   const [fuelType, setFuelType] = useState(FUEL_OPTIONS[0]);
@@ -60,7 +83,8 @@ export default function CustomPackageScreen() {
   const [riderName, setRiderName] = useState('');
   const [contact, setContact] = useState(rewardsEmail || '');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [submittedId, setSubmittedId] = useState<string | null>(null);
+  const [lastRequest, setLastRequest] = useState<CustomPackageRequest | null>(null);
+  const [handOff, setHandOff] = useState<HandOffResult | null>(null);
 
   useEffect(() => {
     if (prefillCustomQuote) {
@@ -79,36 +103,37 @@ export default function CustomPackageScreen() {
 
   const chosenGoal = GOAL_CHIPS[goalIdx] || GOAL_CHIPS[0];
 
-  const handleSubmit = () => {
+  const sendRequest = async (req: CustomPackageRequest) => {
+    const { subject, body } = packageEmail(req);
+    const result = await emailShop(subject, body);
+    if (result === 'email' || result === 'shared') markCustomPackageEmailed(req.id, result);
+    setLastRequest(req);
+    setHandOff(result);
+  };
+
+  const handleSubmit = async () => {
+    if (!watercraft.trim()) {
+      setErrorMsg('Add your watercraft’s make and model.');
+      return;
+    }
     if (!contact.trim()) {
-      setErrorMsg('Add your phone number or email so Dustin’s Winter Park team can send your package quote.');
+      setErrorMsg('Add your phone number or email so the shop can reply with your package quote.');
       return;
     }
     setErrorMsg(null);
     const setupSummary = [...selectedMods, extraSetupNotes.trim()].filter(Boolean).join(', ');
-    const created = submitCustomPackage({
-      watercraft: watercraft.trim() || activePlatform.name,
-      year: year.trim() || '2024',
-      currentSetup: setupSummary || 'Stock OEM',
+    const created = saveCustomPackageRequest({
+      watercraft: watercraft.trim(),
+      year: year.trim(),
+      currentSetup: setupSummary || 'Not listed',
       goal: chosenGoal.label,
       targetMph: chosenGoal.mph,
       fuelType,
       budget,
-      riderName: riderName.trim() || 'Dean Strong Rider',
+      riderName: riderName.trim(),
       contact: contact.trim(),
     });
-    setSubmittedId(created.id);
-  };
-
-  const handleEmailTeam = () => {
-    const setupSummary = [...selectedMods, extraSetupNotes.trim()].filter(Boolean).join(', ');
-    const subject = encodeURIComponent(`Custom Package Request — ${year} ${watercraft}`);
-    const body = encodeURIComponent(
-      `Hi Dean Strong Team,\n\nPlease build a custom performance package for my ski:\n\n• Watercraft: ${year} ${watercraft}\n• Current Setup: ${setupSummary || 'Stock OEM'}\n• Goal: ${chosenGoal.label} (${chosenGoal.mph})\n• Fuel: ${fuelType}\n• Budget: ${budget}\n• Rider: ${riderName || 'Rider'}\n• Contact: ${contact || 'Reply to this email'}\n\nThanks!`
-    );
-    Linking.openURL(`mailto:${SHOP_CONFIG.supportEmail}?subject=${subject}&body=${body}`).catch(
-      () => {}
-    );
+    await sendRequest(created);
   };
 
   return (
@@ -147,19 +172,28 @@ export default function CustomPackageScreen() {
           </View>
         </View>
 
-        {submittedId ? (
+        {lastRequest && handOff ? (
           <View style={styles.successCard}>
-            <Ionicons name="checkmark-circle" size={22} color={COLORS.green} />
+            <Ionicons
+              name={handOff === 'email' || handOff === 'shared' ? 'mail-open-outline' : 'alert-circle'}
+              size={22}
+              color={handOff === 'email' || handOff === 'shared' ? COLORS.navy : COLORS.amberDark}
+            />
             <View style={{ flex: 1, gap: 4 }}>
-              <Text style={styles.successTitle}>Package Request Received!</Text>
+              <Text style={styles.successTitle}>
+                {handOff === 'email'
+                  ? 'One more step: press Send'
+                  : handOff === 'shared'
+                    ? 'Request shared'
+                    : 'Request saved on this phone'}
+              </Text>
               <Text style={styles.successSub}>
-                Saved to your account. Our Winter Park team will review your {year} {watercraft}{' '}
-                build and reach out with your best package deal.
+                {handOffMessage(handOff)} The shop replies to the contact you gave.
               </Text>
               <View style={styles.successActions}>
-                <Pressable onPress={handleEmailTeam} style={styles.emailBtn}>
+                <Pressable onPress={() => sendRequest(lastRequest)} style={styles.emailBtn}>
                   <Ionicons name="mail-outline" size={14} color={COLORS.white} />
-                  <Text style={styles.emailBtnText}>Email Copy</Text>
+                  <Text style={styles.emailBtnText}>Open Email Again</Text>
                 </Pressable>
                 <Pressable
                   onPress={() => Linking.openURL(SHOP_CONFIG.phoneTel).catch(() => {})}
@@ -349,22 +383,26 @@ export default function CustomPackageScreen() {
             onPress={handleSubmit}
             style={({ pressed }) => [styles.submitBtn, pressed && styles.pressed]}
           >
-            <Ionicons name="send-outline" size={17} color={COLORS.white} />
-            <Text style={styles.submitBtnText}>Get My Custom Package Deal</Text>
+            <Ionicons name="mail-outline" size={17} color={COLORS.white} />
+            <Text style={styles.submitBtnText}>Email My Request to the Shop</Text>
           </Pressable>
+          <Text style={styles.stepHint}>
+            Opens your email app with everything filled in, addressed to {SHOP_CONFIG.supportEmail}.
+            Nothing is sent until you press Send. A copy stays on this phone.
+          </Text>
         </View>
 
         {/* Previous Requests */}
         {customRequests.length > 0 ? (
           <View style={styles.historyBlock}>
             <Text style={styles.historyTitle}>
-              Your Package Requests ({customRequests.length})
+              Saved on This Phone ({customRequests.length})
             </Text>
             {customRequests.map((req) => (
               <View key={req.id} style={styles.historyCard}>
                 <View style={styles.historyTop}>
                   <Text style={styles.historySki}>
-                    {req.year} {req.watercraft}
+                    {[req.year, req.watercraft].filter(Boolean).join(' ')}
                   </Text>
                   <View style={styles.statusPill}>
                     <Text style={styles.statusPillTxt}>{req.status}</Text>
@@ -375,8 +413,16 @@ export default function CustomPackageScreen() {
                 </Text>
                 <Text style={styles.historySetup}>Setup: {req.currentSetup}</Text>
                 <Text style={styles.historyMeta}>
-                  Submitted {req.createdAt} · Contact: {req.contact}
+                  Saved {req.createdAt} · Contact: {req.contact}
                 </Text>
+                <Pressable
+                  onPress={() => sendRequest(req)}
+                  hitSlop={6}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Email the ${req.year} ${req.watercraft} request to the shop`}
+                >
+                  <Text style={styles.historyEmailLink}>Email this request →</Text>
+                </Pressable>
               </View>
             ))}
           </View>
@@ -765,6 +811,13 @@ const styles = StyleSheet.create({
     color: COLORS.muted,
     fontFamily: FONTS.regular,
     fontSize: 11,
+  },
+  historyEmailLink: {
+    color: COLORS.navy,
+    fontFamily: FONTS.bold,
+    fontSize: 12,
+    fontWeight: '700',
+    marginTop: 4,
   },
   pressed: {
     opacity: 0.82,

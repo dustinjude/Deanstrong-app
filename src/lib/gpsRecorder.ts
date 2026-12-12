@@ -126,12 +126,34 @@ export interface StartGpsResult {
   ok: boolean;
   backgroundActive: boolean;
   message: string;
+  /** True when the rider turned location off and has to re-enable it in Settings. */
+  needsSettings?: boolean;
 }
 
+export type LocationPermissionState = 'granted' | 'undetermined' | 'denied' | 'blocked';
+
+/** Current "While Using" location permission, without prompting. */
+export async function getLocationPermissionState(): Promise<LocationPermissionState> {
+  try {
+    const res = await Location.getForegroundPermissionsAsync();
+    if (res.status === 'granted') return 'granted';
+    if (res.status === 'undetermined') return 'undetermined';
+    return res.canAskAgain ? 'denied' : 'blocked';
+  } catch {
+    return 'undetermined';
+  }
+}
+
+/**
+ * Starts recording a run. Only "While Using the App" location permission is requested.
+ * Recording keeps going with the screen locked because updates are started while the app
+ * is open: iOS shows the blue location indicator and Android shows a notification for the
+ * whole recording. The app never asks for "Always" (background) location access.
+ */
 export async function startLiveGpsRecording(opts: {
   skiId: string;
   skiName: string;
-  wantBackground: boolean;
+  keepRecordingWhenLocked: boolean;
 }): Promise<StartGpsResult> {
   await stopTimersAndWatchers();
 
@@ -141,31 +163,32 @@ export async function startLiveGpsRecording(opts: {
       return {
         ok: false,
         backgroundActive: false,
-        message: 'Location permission denied. Enable Location in Settings or use Simulate Water Pull.',
+        needsSettings: !fg.canAskAgain,
+        message: fg.canAskAgain
+          ? 'Location is needed to measure speed. Tap Start again to allow it.'
+          : 'Location is turned off for Dean Strong. Turn it on in Settings to record runs.',
       };
     }
 
     let backgroundActive = false;
-    if (opts.wantBackground && Platform.OS !== 'web') {
+    if (opts.keepRecordingWhenLocked && Platform.OS !== 'web') {
       try {
-        const bg = await Location.requestBackgroundPermissionsAsync();
-        if (bg.status === 'granted') {
-          await Location.startLocationUpdatesAsync(DEANSTRONG_GPS_TASK, {
-            accuracy: Location.Accuracy.BestForNavigation,
-            timeInterval: 1000,
-            distanceInterval: 1,
-            activityType: Location.ActivityType.OtherNavigation,
-            showsBackgroundLocationIndicator: true,
-            pausesUpdatesAutomatically: false,
-            foregroundService: {
-              notificationTitle: 'Dean Strong GPS Recording',
-              notificationBody: `Recording ${opts.skiName} top speed & lake track (lock-screen safe).`,
-              notificationColor: '#DC2626',
-            },
-          });
-          backgroundActive = true;
-        }
+        await Location.startLocationUpdatesAsync(DEANSTRONG_GPS_TASK, {
+          accuracy: Location.Accuracy.BestForNavigation,
+          timeInterval: 1000,
+          distanceInterval: 1,
+          activityType: Location.ActivityType.OtherNavigation,
+          showsBackgroundLocationIndicator: true,
+          pausesUpdatesAutomatically: false,
+          foregroundService: {
+            notificationTitle: 'Dean Strong is recording a run',
+            notificationBody: 'Speed and track are being recorded. Open the app to stop.',
+            notificationColor: '#DC2626',
+          },
+        });
+        backgroundActive = true;
       } catch {
+        // Not available here (for example in Expo Go): record while the app is open instead.
         backgroundActive = false;
       }
     }
@@ -188,17 +211,19 @@ export async function startLiveGpsRecording(opts: {
 
     const message =
       Platform.OS === 'web'
-        ? 'Browser GPS active. Use Simulate Water Pull if testing indoors.'
+        ? "Recording with your browser's location. Keep this tab open until you stop."
         : backgroundActive
-        ? 'Lock-screen GPS active — safe to lock phone & stash in glovebox.'
-        : 'Foreground GPS active — keep screen awake or enable Always Allow for lock-screen recording.';
+        ? Platform.OS === 'ios'
+          ? 'Recording. You can lock your phone; the blue location indicator shows while it records.'
+          : 'Recording. You can lock your phone; a notification shows while it records.'
+        : 'Recording. Keep the app open until you stop the run.';
 
     return { ok: true, backgroundActive, message };
   } catch {
     return {
       ok: false,
       backgroundActive: false,
-      message: 'Could not start GPS sensor on this device. Try Simulate Water Pull to test.',
+      message: "Couldn't start GPS on this device.",
     };
   }
 }
@@ -265,7 +290,7 @@ export async function startSimulatedWaterPull(opts: {
   return {
     ok: true,
     backgroundActive: false,
-    message: 'Simulated Winter Park water pull running — tap Stop & Save when finished.',
+    message: "Demo running with made-up speeds. Demo runs aren't saved or shareable.",
   };
 }
 
@@ -275,6 +300,18 @@ export function togglePauseGpsRecording(): boolean {
   emit();
   persistActiveSession(currentSession);
   return currentSession.paused;
+}
+
+/** Stops any recording and deletes the in-progress session from storage. */
+export async function clearGpsLocalData(): Promise<void> {
+  await stopTimersAndWatchers();
+  currentSession = createEmptySession();
+  emit();
+  try {
+    await AsyncStorage.removeItem(ACTIVE_SESSION_KEY);
+  } catch {
+    // ignore storage errors
+  }
 }
 
 async function stopTimersAndWatchers() {
@@ -306,6 +343,7 @@ export interface CompletedGpsRun {
   skiId: string;
   skiName: string;
   timestamp: string;
+  recordedAt: string;
   peakMph: number;
   zeroTo60Sec: number | null;
   zeroTo75Sec: number | null;
@@ -348,9 +386,11 @@ export async function stopAndFinalizeGpsRecording(
     timestamp: new Date().toLocaleString('en-US', {
       month: 'short',
       day: 'numeric',
+      year: 'numeric',
       hour: 'numeric',
       minute: '2-digit',
     }),
+    recordedAt: new Date().toISOString(),
     peakMph: Number(snapshot.peakMph.toFixed(1)),
     zeroTo60Sec: snapshot.zeroTo60Sec,
     zeroTo75Sec: snapshot.zeroTo75Sec,
@@ -364,9 +404,9 @@ export async function stopAndFinalizeGpsRecording(
     track: downsampleTrack(snapshot.track, MAX_TRACK_POINTS),
     note:
       snapshot.mode === 'demo'
-        ? 'Simulated indoor water pull'
+        ? 'Demo run (simulated speeds)'
         : snapshot.backgroundActive
-        ? 'GPS verified · Lock-screen recorded'
-        : 'GPS verified pull',
+        ? 'Recorded by phone GPS · screen lock allowed'
+        : 'Recorded by phone GPS',
   };
 }
