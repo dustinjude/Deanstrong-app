@@ -101,8 +101,8 @@ export default function ProductDetailScreen() {
   const compareAt = variantCompareAt && variantCompareAt > basePrice ? variantCompareAt : null;
   const dealer = computeDealerNet(basePrice, product?.tags || []);
   const isDealerDiscounted = dealerEnabled && dealer.hasDealerDiscount;
-  const displayPrice = isDealerDiscounted ? dealer.dealerPrice : basePrice;
-  const pts = isDealerDiscounted ? 0 : computeStrongPointsForAmount(displayPrice * qty);
+  // Checkout always charges retail; the dealer price is only shown as an estimate.
+    const pts = computeStrongPointsForAmount(basePrice * qty);
   const inStock = Boolean(activeVariant?.availableForSale);
   const allSameVariantPrice =
     !product || new Set(product.variants.map((v) => Number(v.price.amount).toFixed(2))).size <= 1;
@@ -351,32 +351,22 @@ export default function ProductDetailScreen() {
                 ) : null}
 
                 <View style={styles.priceSection}>
-                  {isDealerDiscounted ? (
-                    <View style={styles.dealerPair}>
-                      <Text style={styles.dealerPrice}>{formatMoney(dealer.dealerPrice)}</Text>
-                      <Text style={styles.msrpStrike}>{formatMoney(dealer.msrpPrice)}</Text>
-                      <View style={styles.badge}>
-                        <Text style={styles.badgeText}>{dealer.badge}</Text>
-                      </View>
-                    </View>
-                  ) : (
-                    <View style={styles.dealerPair}>
-                      <Text style={styles.price}>{formatMoney(basePrice)}</Text>
-                      {compareAt ? (
-                        <>
-                          <Text style={styles.msrpStrike}>{formatMoney(compareAt)}</Text>
-                          <View style={styles.badge}>
-                            <Text style={styles.badgeText}>
-                              Save {formatMoney(compareAt - basePrice)}
-                            </Text>
-                          </View>
-                        </>
-                      ) : null}
-                    </View>
-                  )}
+                  <View style={styles.dealerPair}>
+                    <Text style={styles.price}>{formatMoney(basePrice)}</Text>
+                    {compareAt ? (
+                      <>
+                        <Text style={styles.msrpStrike}>{formatMoney(compareAt)}</Text>
+                        <View style={styles.badge}>
+                          <Text style={styles.badgeText}>
+                            Save {formatMoney(compareAt - basePrice)}
+                          </Text>
+                        </View>
+                      </>
+                    ) : null}
+                  </View>
                   <Text style={styles.ptsBadge}>
                     {isDealerDiscounted
-                      ? 'Dealer price preview · checkout charges retail; the shop confirms dealer pricing on your invoice'
+                      ? `Est. dealer net ${formatMoney(dealer.dealerPrice)} (${dealer.badge}) · checkout charges retail; the shop confirms dealer pricing on your invoice`
                       : `Earns about +${pts.toLocaleString('en-US')} Strong Points on your deanstrong.cc account`}
                   </Text>
                   <View style={styles.stockRow}>
@@ -432,9 +422,6 @@ export default function ProductDetailScreen() {
                       {product.variants.map((v) => {
                         const active = v.id === activeVariant?.id;
                         const vPrice = Number(v.price.amount);
-                        const vShown = isDealerDiscounted
-                          ? computeDealerNet(vPrice, product.tags).dealerPrice
-                          : vPrice;
                         return (
                           <Pressable
                             key={v.id}
@@ -449,9 +436,7 @@ export default function ProductDetailScreen() {
                               style={[styles.variantPillText, active && styles.variantPillTextActive]}
                             >
                               {v.title}
-                              {allSameVariantPrice && !isDealerDiscounted
-                                ? ''
-                                : ` · ${formatMoney(vShown)}`}
+                              {allSameVariantPrice ? '' : ` · ${formatMoney(vPrice)}`}
                               {v.availableForSale ? '' : ' · Sold Out'}
                             </Text>
                           </Pressable>
@@ -553,9 +538,9 @@ export default function ProductDetailScreen() {
             {/* Sticky purchase bar */}
             <View style={styles.stickyBar}>
               <View style={{ flex: 1, minWidth: 0 }}>
-                <Text style={styles.stickyPrice}>{formatMoney(displayPrice * qty)}</Text>
+                <Text style={styles.stickyPrice}>{formatMoney(basePrice * qty)}</Text>
                 <Text style={styles.stickySub} numberOfLines={1}>
-                  {qty > 1 ? `${qty} × ${formatMoney(displayPrice)}` : isDealerDiscounted ? 'Dealer net' : `+${pts.toLocaleString('en-US')} pts`}
+                  {qty > 1 ? `${qty} × ${formatMoney(basePrice)}` : isDealerDiscounted ? `Est. dealer net ${formatMoney(dealer.dealerPrice)}` : `+${pts.toLocaleString('en-US')} pts`}
                 </Text>
               </View>
               <Pressable
@@ -955,13 +940,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexWrap: 'wrap',
     gap: 8,
-  },
-  dealerPrice: {
-    color: COLORS.green,
-    fontFamily: FONTS.monoBold,
-    fontSize: 24,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
   },
   msrpStrike: {
     color: COLORS.muted,

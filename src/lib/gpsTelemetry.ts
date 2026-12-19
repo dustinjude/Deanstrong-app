@@ -9,6 +9,10 @@ export const LAUNCH_START_MPH = 0.5;
 /** A launch only counts as a standing start if the last slow fix is this recent. */
 export const MAX_LAUNCH_GAP_MS = 3000;
 export const MAX_TRACK_POINTS = 180;
+/** Top speed is the median of the fixes inside this window, so one noisy fix can't set it. */
+export const PEAK_WINDOW_MS = 2500;
+/** Points kept for a saved run's speed chart, spread over the whole run. */
+export const SAVED_CURVE_POINTS = 60;
 
 export interface GpsTrackPoint {
   lat: number;
@@ -55,6 +59,8 @@ export interface LiveGpsSession {
   launchHit75: boolean;
   launchHit80: boolean;
   lastFix: { lat: number; lon: number; mph: number; t: number } | null;
+  /** Fixes from the last PEAK_WINDOW_MS, used to smooth the top speed. */
+  peakWindow?: { mph: number; t: number }[];
   samples: number[];
   track: GpsTrackPoint[];
 }
@@ -93,6 +99,7 @@ export function createEmptySession(
     launchHit75: false,
     launchHit80: false,
     lastFix: null,
+    peakWindow: [],
     samples: [],
     track: [],
   };
@@ -112,14 +119,28 @@ export function haversineMiles(lat1: number, lon1: number, lat2: number, lon2: n
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+/** Evenly thins a track, always keeping its fastest point so the chart shows the peak. */
 export function downsampleTrack(points: GpsTrackPoint[], maxPoints = MAX_TRACK_POINTS): GpsTrackPoint[] {
   if (points.length <= maxPoints) return points;
   const step = (points.length - 1) / (maxPoints - 1);
-  const out: GpsTrackPoint[] = [];
-  for (let i = 0; i < maxPoints; i++) {
-    out.push(points[Math.round(i * step)]);
+  const picks: number[] = [];
+  for (let i = 0; i < maxPoints; i++) picks.push(Math.round(i * step));
+  let peakIdx = 0;
+  for (let i = 1; i < points.length; i++) if (points[i].mph > points[peakIdx].mph) peakIdx = i;
+  if (!picks.includes(peakIdx)) {
+    let nearest = 0;
+    for (let i = 1; i < picks.length; i++) {
+      if (Math.abs(picks[i] - peakIdx) < Math.abs(picks[nearest] - peakIdx)) nearest = i;
+    }
+    picks[nearest] = peakIdx;
   }
-  return out;
+  return picks.map((i) => points[i]);
+}
+
+/** Speeds for a saved run's chart: the whole run, thinned, with its fastest point kept. */
+export function runSpeedCurve(track: GpsTrackPoint[], fallback: number[]): number[] {
+  if (track.length < 3) return fallback.slice(-SAVED_CURVE_POINTS);
+  return downsampleTrack(track, SAVED_CURVE_POINTS).map((p) => p.mph);
 }
 
 export function formatDuration(seconds: number): string {
@@ -233,8 +254,16 @@ export function processGpsFix(session: LiveGpsSession, fix: RawGpsFix): LiveGpsS
     next.avgMovingMph = Number((next.movingSumMph / next.movingCount).toFixed(1));
   }
 
-  if (mph > next.peakMph) {
-    next.peakMph = mph;
+  // Top speed: the median of the fixes in the last PEAK_WINDOW_MS, and only once at least
+  // three fixes agree, so a single noisy reading can't set a record.
+  const windowFixes = [...(session.peakWindow ?? []), { mph, t: fix.timestampMs }].filter(
+    (f) => fix.timestampMs - f.t <= PEAK_WINDOW_MS
+  );
+  next.peakWindow = windowFixes;
+  if (windowFixes.length >= 3) {
+    const sorted = windowFixes.map((f) => f.mph).sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    if (median > next.peakMph) next.peakMph = Number(median.toFixed(1));
   }
 
   // Launch detection: arms only after the ski is seen (nearly) stopped, so a recording

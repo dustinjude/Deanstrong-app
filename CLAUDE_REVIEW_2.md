@@ -2,6 +2,8 @@
 
 Branch `claude/app-review` at `8dbc16f`, reviewed December 12, 2026. This is a fresh pass over the code as it stands now, including the Phase 0 changes. Nothing was changed in this pass.
 
+> **Update, December 19, 2026:** findings 1–7 and the `cart.tsx` ECU-note issue are fixed on this branch. See "Fixes" in `CLAUDE_HANDOFF_2.md` for what changed. The other smaller issues are still open.
+
 ## Verdict
 
 Phase 0 did what it set out to do: no seeded data, no fake "sent" flows, working erase, While-Using-only location. Three things should still be fixed before a store build (findings 1–3), and four more are worth fixing soon after (4–7).

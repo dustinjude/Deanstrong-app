@@ -604,11 +604,10 @@ export default function AccountTabScreen() {
                               {part.title}
                             </Text>
                             <Text style={styles.matchedPrice}>
-                              {formatMoney(
-                                dealerEnabled && dealer?.hasDealerDiscount
-                                  ? dealer.dealerPrice
-                                  : part.price
-                              )}
+                              {formatMoney(part.price)}
+                              {dealerEnabled && dealer?.hasDealerDiscount
+                                ? ` · est. dealer net ${formatMoney(dealer.dealerPrice)}`
+                                : ''}
                             </Text>
                           </View>
                           <Pressable
@@ -767,7 +766,7 @@ export default function AccountTabScreen() {
                 </View>
                 <Text style={styles.bodyTxt}>
                   For approved Dean Strong dealers. Turn on the dealer preview to see estimated net
-                  prices, scan box barcodes, and build a quick order you can email to the shop for
+                  prices, scan part-number labels, and build a quick order you can email to the shop for
                   an invoice. Checkout in the app charges retail; dealer pricing is confirmed by the
                   shop on your invoice.
                 </Text>

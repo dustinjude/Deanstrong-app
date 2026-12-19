@@ -55,6 +55,18 @@ export function DealerWorkbenchPanel({
   const [signInOpen, setSignInOpen] = useState(false);
 
   const summary = summarizeDealerOrder(dealerQuickOrder);
+  // Never show the camera box until the camera permission is actually granted.
+  const cameraOn = scannerOpen && Platform.OS !== 'web' && Boolean(permission?.granted);
+  const needsCameraPermission =
+    scannerOpen && Platform.OS !== 'web' && permission != null && !permission.granted;
+
+  const handleAllowCamera = async () => {
+    const res = await requestPermission();
+    if (!res.granted) {
+      setScannerOpen(false);
+      setStatusMessage('Camera access is off. Type the SKU or part number below instead.');
+    }
+  };
 
   const handleLookup = async (rawCode: string) => {
     const cleaned = rawCode.trim();
@@ -69,7 +81,11 @@ export function DealerWorkbenchPanel({
       const found = await lookupBySkuOrQuery(cleaned);
       setResults(found);
       if (found.length === 0) {
-        setStatusMessage(`No parts on deanstrong.cc match "${cleaned}". Call the shop to check.`);
+        setStatusMessage(
+          /^\d{8,14}$/.test(cleaned)
+            ? `"${cleaned}" looks like a UPC box barcode. The online catalog doesn't list UPCs yet, so type the part number printed on the label instead.`
+            : `No parts on deanstrong.cc match "${cleaned}". Call the shop to check.`
+        );
       }
     } catch {
       setStatusMessage("Couldn't reach the store. Check your connection and try again.");
@@ -220,7 +236,7 @@ export function DealerWorkbenchPanel({
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.cardTitle}>Barcode &amp; SKU Lookup</Text>
             <Text style={styles.cardSub}>
-              Scan a box barcode or type a SKU, part number or part name
+              Scan a part-number barcode label, or type a SKU, part number or part name
             </Text>
           </View>
           {Platform.OS !== 'web' ? (
@@ -238,7 +254,23 @@ export function DealerWorkbenchPanel({
           ) : null}
         </View>
 
-        {scannerOpen && Platform.OS !== 'web' ? (
+        {needsCameraPermission ? (
+          <View style={styles.permBox}>
+            <Text style={styles.statusMsg}>
+              The scanner uses your camera to read part-number barcodes. Nothing is recorded or
+              uploaded.
+            </Text>
+            <Pressable
+              onPress={handleAllowCamera}
+              style={({ pressed }) => [styles.camBtn, pressed && styles.pressed]}
+            >
+              <Ionicons name="camera-outline" size={15} color={COLORS.white} />
+              <Text style={styles.camBtnText}>Allow Camera</Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {cameraOn ? (
           <View style={styles.cameraFrame}>
             <CameraView
               style={StyleSheet.absoluteFill}
@@ -499,6 +531,11 @@ export function DealerWorkbenchPanel({
 }
 
 const styles = StyleSheet.create({
+  permBox: {
+    gap: 8,
+    alignItems: 'flex-start',
+    marginTop: 10,
+  },
   wrap: {
     gap: 12,
   },

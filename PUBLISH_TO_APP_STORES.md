@@ -48,19 +48,19 @@ A public Storefront token is meant to ship inside apps. Never put an Admin API t
 
 **What the app does on the phone (Guideline 4.2, "more than a website"):**
 - **GPS speed runs:** live MPH, top speed, acceleration times and distance, saved on the phone.
-- **Part scanner:** the camera reads part barcodes and looks them up in the live catalog.
+- **Part scanner:** the camera reads part-number barcodes (Code 128, QR and similar labels that encode the part number) and looks them up in the live catalog. Box UPCs only match once barcodes are saved on the products in Shopify; none are today. After adding some (Products → variant → Barcode), scan one to confirm the app finds it before telling customers UPC scans work.
 - **Ski Garage:** the rider's skis, suggested service intervals and parts matched to the ski.
 - **Speed Cards:** a shareable card built from a saved GPS run.
 
 **Permissions the build asks for (`app.json`):**
 - **Location, While Using only.** The app declares the `location` background mode so a run keeps recording if the phone locks mid-run, and stops when the rider taps Stop. It never asks for Always.
-- **Camera:** scanning part barcodes.
+- **Camera:** scanning part-number barcodes. The app asks for camera access before the camera view appears.
 - **Photos:** picking a photo for a Speed Card.
 - **Not requested:** microphone, motion, Android background location.
 
 **Paste into the App Review notes:**
 
-> No account is needed. To see GPS speed recording indoors, open the GPS tab and tap "Try a Demo Run" (simulated speeds; demo runs are not saved). A real run uses location While Using; the location background mode only keeps a run recording if the phone locks during the run. The part scanner is the barcode icon in the search bar on the Home and Shop tabs; without a barcode, type a part name such as "Solas" to search. All products are physical parts or in-shop ECU services, paid for in Shopify's web checkout. Account → Privacy has "Erase My Data".
+> No account is needed. To see GPS speed recording indoors, open the GPS tab and tap "Try a Demo Run" (simulated speeds; demo runs are not saved). A real run uses location While Using; the location background mode only keeps a run recording if the phone locks during the run. The part scanner is the barcode icon in the search bar on the Home and Shop tabs; it reads barcode labels that encode a part number; without one, type a part name such as "Solas" to search. All products are physical parts or in-shop ECU services, paid for in Shopify's web checkout. Account → Privacy has "Erase My Data".
 
 **Rider Club** is read-only in v1 (see section 7), so the app has no user-generated content to moderate.
 
@@ -104,7 +104,7 @@ Nothing reaches the shop until the rider taps Send, and the app tells them so. I
 
 A part can carry several `fit:` tags. Kawasaki skis aren't in the garage yet.
 
-**Dealer price preview.** The tier tags `dealer-ecu-400`, `dealer-20`, `dealer-kit-10`, `dealer-15`, `dealer-12` and `dealer-1075` drive estimated dealer prices (`src/lib/pricing.ts`). They're a preview only: checkout charges retail, and the app tells dealers the shop confirms dealer pricing on the invoice. Turning on the preview checks only the email and code format until Phase 1 adds a real dealer sign-in.
+**Dealer price preview.** The tier tags `dealer-ecu-400`, `dealer-20`, `dealer-kit-10`, `dealer-15`, `dealer-12` and `dealer-1075` drive estimated dealer prices (`src/lib/pricing.ts`). They're a preview only: checkout charges retail, and the app tells dealers the shop confirms dealer pricing on the invoice. Turning on the preview asks only for a shop name and billing email (used to fill in the invoice request) and checks nothing; the app says so. Phase 1 adds a real dealer check.
 
 **Strong Points.** The earn rate and reward levels in `src/lib/rewards.ts` are copied from the website's Strong Points page. Update both together. Riders check balances and claim rewards on the website.
 

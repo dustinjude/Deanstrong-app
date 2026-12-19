@@ -10,8 +10,8 @@ export default function ScannerScreen() {
     <SafeAreaView style={styles.safeTop} edges={['top']}>
       <CommandHeader
         showBack
-        title="Part & Barcode Scanner"
-        subtitle="Scan Box UPC/QR or Lookup Any OEM SKU"
+        title="Part Number Scanner"
+        subtitle="Scan a part-number label or look up any SKU"
       />
       <View style={styles.canvas}>
         <ScrollView contentContainerStyle={styles.content}>

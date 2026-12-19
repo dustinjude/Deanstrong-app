@@ -36,7 +36,6 @@ export function DealerSignInModal({
 
   const [shopName, setShopName] = useState(dealerShopName);
   const [email, setEmail] = useState(dealerEmail);
-  const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,7 +43,6 @@ export function DealerSignInModal({
     if (visible) {
       setShopName(dealerShopName);
       setEmail(dealerEmail);
-      setCode('');
       setError(null);
     }
   }, [visible, dealerShopName, dealerEmail]);
@@ -57,7 +55,7 @@ export function DealerSignInModal({
     setBusy(true);
     setError(null);
     try {
-      const res = await verifyDealerAccess(email, code);
+      const res = await verifyDealerAccess(email);
       if (!res.ok) {
         setError(res.message);
         return;
@@ -96,16 +94,16 @@ export function DealerSignInModal({
               onPress={onClose}
               style={styles.closeBtn}
               hitSlop={6}
-              accessibilityLabel="Close dealer sign-in"
+              accessibilityLabel="Close dealer price preview"
             >
               <Ionicons name="close" size={20} color={COLORS.ink} />
             </Pressable>
           </View>
 
           <Text style={styles.sub}>
-            See estimated dealer net prices, build orders by barcode or SKU, and email them to the
-            shop for an invoice. Checkout in the app charges retail; the shop confirms dealer
-            pricing on each invoice.
+            See estimated dealer net prices, build orders by part number, and email them to the
+            shop for an invoice. This preview doesn&apos;t check your dealer account yet: checkout in
+            the app charges retail, and the shop confirms dealer pricing on each invoice.
           </Text>
 
           <Text style={styles.lbl}>Shop Name</Text>
@@ -116,7 +114,7 @@ export function DealerSignInModal({
             placeholderTextColor={COLORS.muted}
             style={styles.input}
           />
-          <Text style={styles.lbl}>Dealer Email</Text>
+          <Text style={styles.lbl}>Billing Email</Text>
           <TextInput
             value={email}
             onChangeText={setEmail}
@@ -125,19 +123,8 @@ export function DealerSignInModal({
             autoCapitalize="none"
             keyboardType="email-address"
             style={styles.input}
-          />
-          <Text style={styles.lbl}>Dealer Access Code</Text>
-          <TextInput
-            value={code}
-            onChangeText={setCode}
-            placeholder="From your Dean Strong welcome email"
-            placeholderTextColor={COLORS.muted}
-            autoCapitalize="characters"
-            secureTextEntry
-            style={styles.input}
             onSubmitEditing={handleSubmit}
           />
-
           {error ? (
             <View style={styles.errorBox}>
               <Ionicons name="alert-circle" size={16} color={COLORS.red} />
@@ -153,7 +140,7 @@ export function DealerSignInModal({
             {busy ? (
               <ActivityIndicator size="small" color={COLORS.white} />
             ) : (
-              <Ionicons name="lock-open-outline" size={16} color={COLORS.white} />
+              <Ionicons name="pricetags-outline" size={16} color={COLORS.white} />
             )}
             <Text style={styles.primaryTxt}>Turn On Dealer Preview</Text>
           </Pressable>

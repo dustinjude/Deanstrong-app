@@ -596,6 +596,25 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   const currentCartId = cart?.id ?? state.cartId;
 
+  // Cart changes run one at a time, and each reads the newest cart id from this ref, so two
+  // quick adds can't each create their own cart (the second would replace the first).
+  const cartIdRef = useRef<string | null>(currentCartId ?? null);
+  useEffect(() => {
+    cartIdRef.current = currentCartId ?? null;
+  }, [currentCartId]);
+  const cartQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const cartOpsPendingRef = useRef(0);
+  const runCartOp = useCallback(<T,>(op: () => Promise<T>): Promise<T> => {
+    cartOpsPendingRef.current += 1;
+    setCartBusy(true);
+    const run = cartQueueRef.current.then(op, op);
+    cartQueueRef.current = run.catch(() => undefined);
+    return run.finally(() => {
+      cartOpsPendingRef.current -= 1;
+      if (cartOpsPendingRef.current === 0) setCartBusy(false);
+    });
+  }, []);
+
   const refreshCart = useCallback(async () => {
     if (!currentCartId) return;
     try {
@@ -603,6 +622,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
       if (fresh) {
         setCart(fresh);
       } else {
+        cartIdRef.current = null;
         setCart(null);
         persist((prev) => ({ ...prev, cartId: null }));
       }
@@ -742,6 +762,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
 
   const applyCartResult = useCallback(
     (result: CartMutationResult) => {
+      cartIdRef.current = result.cart.id;
       setCart(result.cart);
       persist((prev) => (prev.cartId === result.cart.id ? prev : { ...prev, cartId: result.cart.id }));
     },
@@ -751,52 +772,52 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
   const addLinesToCart = useCallback(
     async (lines: CartLineInputPayload[], note = ''): Promise<boolean> => {
       if (!lines.length) return false;
-      setCartBusy(true);
-      try {
-        let result: CartMutationResult;
-        if (currentCartId) {
-          try {
-            result = await addCartLines(currentCartId, lines);
-          } catch (err) {
-            // Start a new cart only when the old one no longer exists on Shopify (it was
-            // checked out or expired). Any other failure is reported, not papered over.
-            const existing = await fetchCart(currentCartId);
-            if (existing) throw err;
+      return runCartOp(async () => {
+        try {
+          const cartIdNow = cartIdRef.current;
+          let result: CartMutationResult;
+          if (cartIdNow) {
+            try {
+              result = await addCartLines(cartIdNow, lines);
+            } catch (err) {
+              // Start a new cart only when the old one no longer exists on Shopify (it was
+              // checked out or expired). Any other failure is reported, not papered over.
+              const existing = await fetchCart(cartIdNow);
+              if (existing) throw err;
+              result = await createCart(lines, note);
+            }
+          } else {
             result = await createCart(lines, note);
           }
-        } else {
-          result = await createCart(lines, note);
+          applyCartResult(result);
+          if (result.warnings.length) {
+            // Shopify added what it could (for example, limited stock) and said why.
+            showToast(result.warnings[0], 'info');
+          } else {
+            const ecuNote = lines
+              .flatMap((l) => l.attributes ?? [])
+              .find((a) => a.key === 'ECU Service')?.value;
+            showToast(
+              lines.length > 1
+                ? `Added ${lines.length} parts to your cart`
+                : ecuNote?.startsWith('Mailing')
+                  ? 'Added to cart. After checkout, mail your ECU to the Winter Park bench.'
+                  : ecuNote
+                    ? `Added to cart. Call ${SHOP_CONFIG.phoneDisplay} to set up your drop-off.`
+                    : 'Added to cart'
+            );
+          }
+          if (Platform.OS !== 'web') {
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+          }
+          return true;
+        } catch (err) {
+          showToast(cartErrorMessage(err), 'error');
+          return false;
         }
-        applyCartResult(result);
-        if (result.warnings.length) {
-          // Shopify added what it could (for example, limited stock) and said why.
-          showToast(result.warnings[0], 'info');
-        } else {
-          const ecuNote = lines
-            .flatMap((l) => l.attributes ?? [])
-            .find((a) => a.key === 'ECU Service')?.value;
-          showToast(
-            lines.length > 1
-              ? `Added ${lines.length} parts to your cart`
-              : ecuNote?.startsWith('Mailing')
-                ? 'Added to cart. After checkout, mail your ECU to the Winter Park bench.'
-                : ecuNote
-                  ? `Added to cart. Call ${SHOP_CONFIG.phoneDisplay} to set up your drop-off.`
-                  : 'Added to cart'
-          );
-        }
-        if (Platform.OS !== 'web') {
-          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        }
-        return true;
-      } catch (err) {
-        showToast(cartErrorMessage(err), 'error');
-        return false;
-      } finally {
-        setCartBusy(false);
-      }
+      });
     },
-    [currentCartId, applyCartResult, showToast]
+    [runCartOp, applyCartResult, showToast]
   );
 
   const addProductToCart = useCallback(
@@ -830,42 +851,38 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     [addLinesToCart, showToast]
   );
 
-  const cartId = cart?.id;
-
   const setCartLineQty = useCallback(
-    async (lineId: string, qty: number) => {
-      if (!cartId) return;
-      setCartBusy(true);
-      try {
-        const result =
-          qty <= 0
-            ? await removeCartLines(cartId, [lineId])
-            : await updateCartLineQty(cartId, lineId, qty);
-        applyCartResult(result);
-        if (result.warnings.length) showToast(result.warnings[0], 'info');
-      } catch (err) {
-        showToast(cartErrorMessage(err), 'error');
-      } finally {
-        setCartBusy(false);
-      }
-    },
-    [cartId, applyCartResult, showToast]
+    (lineId: string, qty: number) =>
+      runCartOp(async () => {
+        const cartId = cartIdRef.current;
+        if (!cartId) return;
+        try {
+          const result =
+            qty <= 0
+              ? await removeCartLines(cartId, [lineId])
+              : await updateCartLineQty(cartId, lineId, qty);
+          applyCartResult(result);
+          if (result.warnings.length) showToast(result.warnings[0], 'info');
+        } catch (err) {
+          showToast(cartErrorMessage(err), 'error');
+        }
+      }),
+    [runCartOp, applyCartResult, showToast]
   );
 
   const removeCartLine = useCallback(
-    async (lineId: string) => {
-      if (!cartId) return;
-      setCartBusy(true);
-      try {
-        const result = await removeCartLines(cartId, [lineId]);
-        applyCartResult(result);
-      } catch (err) {
-        showToast(cartErrorMessage(err), 'error');
-      } finally {
-        setCartBusy(false);
-      }
-    },
-    [cartId, applyCartResult, showToast]
+    (lineId: string) =>
+      runCartOp(async () => {
+        const cartId = cartIdRef.current;
+        if (!cartId) return;
+        try {
+          const result = await removeCartLines(cartId, [lineId]);
+          applyCartResult(result);
+        } catch (err) {
+          showToast(cartErrorMessage(err), 'error');
+        }
+      }),
+    [runCartOp, applyCartResult, showToast]
   );
 
   const openShopifyCheckout = useCallback(async () => {
@@ -1370,6 +1387,7 @@ export function AppStateProvider({ children }: { children: React.ReactNode }) {
     skipNextSaveRef.current = true;
     // A fresh object so the save effect always runs once (and skips this write).
     setState({ ...DEFAULT_PERSISTED });
+    cartIdRef.current = null;
     setCart(null);
     setPrefillCustomQuote(null);
   }, []);

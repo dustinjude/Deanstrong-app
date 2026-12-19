@@ -12,7 +12,7 @@ Read this first. It replaces `CLAUDE_HANDOFF.md` as the starting point. That fil
   - `4147cfe`, `76099a2`, `8b7a6fd`, `528b6f8` Phase 0 fixes
   - `8dbc16f` Expo ESLint config
   - `8107595`, `c36229a` Second review (`CLAUDE_REVIEW_2.md`)
-- **Waiting on the owner:** whether to fix findings 1–7 from the second review (listed below). Don't start them without a yes.
+- **Findings 1–7 from the second review are fixed** on this branch (December 19, 2026; see "Fixes" below). The smaller issues listed under them are still open, except the cart ECU note.
 
 ## Documents in the repo
 
@@ -72,39 +72,50 @@ npx expo export --platform ios           # also android, web
 - Test carts against the live store are fine. Never start checkout, and never submit the website's contact forms.
 - Background GPS, the barcode scanner, camera permission and the email hand-off need a real device build through EAS (`npx eas-cli@latest build`).
 
-## Open findings from the second review
+## Fixes for the second review's findings
 
-Details and line references are in `CLAUDE_REVIEW_2.md`.
+Details of each problem are in `CLAUDE_REVIEW_2.md`. All seven are fixed:
 
-**Fix before a store build**
+1. **Retail is the headline price everywhere you buy.**
+   - Part cards, the product page, the Add to Cart bar, the home reflash list, the reflash page and the garage's suggested part show retail.
+   - With the dealer preview on, "Est. dealer net $X" appears as a second line.
+2. **Scanner:**
+   - The camera view only appears after camera permission is granted; until then the panel shows an "Allow Camera" button.
+   - The wording is now "scan a part-number label".
+   - A UPC that matches nothing says the catalog has no UPCs yet and asks for the part number.
+   - Box UPCs still won't match until barcodes are saved on products in Shopify (`PUBLISH_TO_APP_STORES.md` says how to check after adding some).
+3. **Cart:**
+   - Cart changes run one at a time (`runCartOp` in `AppStateContext.tsx`), and each reads the newest cart id from a ref.
+   - Tested on the web build: two Add taps at once both landed in one cart.
+4. **Fitment (`src/lib/fitment.ts`):**
+   - Make and model come from the part's name only; store tags are ignored.
+   - "Likely fits" only when the name names the rider's hull or engine.
+   - A part naming only other hulls is flagged "Named for other Yamaha models".
+   - Model-year ranges such as "2017~20" or "'14-'19" are checked against the ski's year.
+   - A same-make part with no model says "Yamaha part · check your model".
+   - Parts that name no make (handlebars, FuelTech) are no longer hidden by the My Ski filter.
+   - Measured against the catalog for a 2024 GP1800R, the "Likely fits" list went from 495 parts to about 130.
+5. **GPS ghost run:**
+   - Demo runs are never restored.
+   - A real run is only picked up again if location updates are still running.
+   - Otherwise the GPS tab offers to save or discard the cut-off run, timed to its last GPS reading.
+6. **Top speed:**
+   - Top speed is the median of the readings in a 2.5-second window, and needs at least 3 readings. In a test, a single 93 MPH spike in a 77 MPH run left the top speed at 77.
+   - Saved runs chart the whole run (60 points), always including the fastest point.
+7. **Dealer sign-in:**
+   - The access-code field is gone.
+   - The sheet asks for a shop name and billing email, and says the preview doesn't check the dealer account yet.
 
-1. **Dealer preview still headlines the dealer price where customers buy.**
-   - Where: `src/components/PartCard.tsx` (about lines 198–209 and 338–346), `app/product/[handle].tsx` (about 104, 353–360, 556–558), `app/(tabs)/index.tsx:497`, `app/reflash.tsx:243`.
-   - Fix: show retail first and the dealer price as "est. dealer net", as Build List already does.
-2. **The barcode scanner can't match box barcodes.**
-   - No product in the store has a barcode saved (0 of 1,313), so a UPC scan always ends in "No parts match".
-   - The camera box also opens before camera permission is asked (`src/components/DealerWorkbenchPanel.tsx:47`).
-   - Fix: ask for permission first. Then either load barcodes into Shopify or reword the scanner as a SKU or part-number scanner. The App Review notes list the scanner as a native feature, so it has to work.
-3. **Two quick first adds can lose an item.**
-   - If two parts are added before the first cart exists, two carts get created and the second replaces the first.
-   - Where: `addLinesToCart` in `src/context/AppStateContext.tsx` (about lines 751–800).
-   - Fix: queue the adds, and keep the cart creation in progress in a ref.
+Checks:
+- `npx tsc --noEmit` passes.
+- Lint shows 12 errors, the same ones already on `main`.
+- The iOS, Android and web exports build.
+- Playwright checks on the web build ran with no page errors.
 
-**Fix soon**
-
-4. **"Likely fits" is often wrong.**
-   - At least 84 of the 495 parts labelled for the GP1800R are named for other Yamaha models.
-   - For Sea-Doo owners, 116 generic parts are labelled "Yamaha part" and hidden by the My Ski filter.
-   - The real fix is `fit:` tags in Shopify. In the code, tighten the name matching in `src/lib/fitment.ts` and stop calling brand-neutral parts "Yamaha".
-5. **GPS ghost run.** A session restored after the app was killed shows "recording" with frozen numbers. Demo sessions are restored too. Where: `src/lib/gpsRecorder.ts`.
-6. **Top speed is a single GPS reading,** and saved runs keep only the last 40 samples. Smooth the speed (for example a rolling median over 3 readings), and keep a downsampled chart of the whole run that includes its peak.
-7. **Dealer sign-in asks for an access code but accepts anything** (`src/lib/dealerAuth.ts`). Reword it as "request dealer access" until Phase 1 adds a real check.
-
-**Smaller issues**
+**Smaller issues still open**
 - Products with more than 15 variants are cut off.
 - The "Service Parts" product type mislabels about ten ordinary parts as services.
 - After erasing data, the ski sheet pops up again and the profile fields keep stale text.
-- `app/cart.tsx:125` looks for the old `Fulfillment` attribute, so the ECU hand-off choice never shows.
 - The dealer note is lost when a cart already exists.
 - Dealer quick-add on the product page records the main SKU and price, not the chosen option.
 - The 32 MPH/s spike filter may make 0–60 times longer than they were.
@@ -125,7 +136,7 @@ Details and line references are in `CLAUDE_REVIEW_2.md`.
 
 The full plan is in `CLAUDE_REVIEW.md`, Q5.
 
-- **Now:** findings 1–3, then 4–7, then a TestFlight build and an internal Android test build.
+- **Now:** the smaller issues above, adding `fit:` tags and barcodes in Shopify, then a TestFlight build and an internal Android test build. On a phone, check the camera permission prompt, a part-label scan, a locked-screen GPS run, and closing the app mid-run.
 - **Phase 1 (v1.0):** a small backend on Cloudflare Workers and D1 (about $0–5 a month), with Shopify holding customers, dealer tags, store credit and ECU records.
   - Real form submission
   - Customer sign-in (Shopify Customer Account API)

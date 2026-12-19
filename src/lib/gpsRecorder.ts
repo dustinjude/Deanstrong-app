@@ -9,6 +9,7 @@ import {
   MAX_TRACK_POINTS,
   processGpsFix,
   RawGpsFix,
+  runSpeedCurve,
 } from './gpsTelemetry';
 
 export const DEANSTRONG_GPS_TASK = 'deanstrong-gps-background-recorder';
@@ -102,24 +103,66 @@ export function subscribeGpsSession(listener: SessionListener): () => void {
   };
 }
 
+let interruptedRun: LiveGpsSession | null = null;
+
 /**
- * Hydrates any in-progress recording session (for example, if the app was backgrounded
- * while recording inside a waterproof pouch or glovebox).
+ * Restores a run that was recording when the app was closed or reloaded.
+ *
+ * - A demo run is never restored.
+ * - A real run whose location updates are still running (Android's foreground service can
+ *   outlive the screen) is picked up again, with the live watcher reattached.
+ * - A real run whose updates stopped can't continue: nothing is feeding it. It is kept as an
+ *   interrupted run (see takeInterruptedRun) so the rider can save or discard what was recorded,
+ *   instead of showing "recording" with frozen numbers.
  */
 export async function hydrateGpsSession(): Promise<LiveGpsSession> {
+  if (currentSession.active) return currentSession;
   try {
     const raw = await AsyncStorage.getItem(ACTIVE_SESSION_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as LiveGpsSession;
-      if (parsed?.active) {
-        currentSession = parsed;
-        emit();
+    if (!raw) return currentSession;
+    const parsed = JSON.parse(raw) as LiveGpsSession;
+    if (!parsed?.active || parsed.mode !== 'gps') {
+      await AsyncStorage.removeItem(ACTIVE_SESSION_KEY);
+      return currentSession;
+    }
+    let stillRecording = false;
+    if (Platform.OS !== 'web') {
+      try {
+        stillRecording = await Location.hasStartedLocationUpdatesAsync(DEANSTRONG_GPS_TASK);
+      } catch {
+        stillRecording = false;
       }
+    }
+    if (stillRecording) {
+      currentSession = parsed;
+      emit();
+      try {
+        foregroundSub = await Location.watchPositionAsync(
+          { accuracy: Location.Accuracy.BestForNavigation, timeInterval: 500, distanceInterval: 1 },
+          (loc) => ingestLocationObjects([loc])
+        );
+      } catch {
+        // The background task keeps feeding the run.
+      }
+    } else {
+      interruptedRun = parsed;
+      await AsyncStorage.removeItem(ACTIVE_SESSION_KEY);
     }
   } catch {
     // ignore
   }
   return currentSession;
+}
+
+/**
+ * The run cut off when the app last closed, if any, as a finished run ready to save.
+ * Returns it once; later calls return null.
+ */
+export function takeInterruptedRun(): CompletedGpsRun | null {
+  const snap = interruptedRun;
+  interruptedRun = null;
+  if (!snap) return null;
+  return finalizeSnapshot(snap, true);
 }
 
 export interface StartGpsResult {
@@ -369,28 +412,32 @@ export async function stopAndFinalizeGpsRecording(
   await persistActiveSession(currentSession);
 
   if (!shouldSave || !snapshot.active) return null;
+  return finalizeSnapshot(snapshot, false);
+}
+
+function finalizeSnapshot(snapshot: LiveGpsSession, interrupted: boolean): CompletedGpsRun | null {
   if (snapshot.samples.length < 3 || snapshot.peakMph < 5) return null;
 
-  const durationSec = Math.max(
-    1,
-    Math.round((Date.now() - (snapshot.startedAtMs || Date.now())) / 1000)
-  );
+  // An interrupted run ends at its last fix, not when the app was reopened.
+  const endMs = interrupted ? snapshot.lastFix?.t ?? snapshot.startedAtMs : Date.now();
+  const durationSec = Math.max(1, Math.round((endMs - (snapshot.startedAtMs || endMs)) / 1000));
   const avgAccuracyM =
     snapshot.accuracyCount > 0
       ? Number((snapshot.accuracySumM / snapshot.accuracyCount).toFixed(1))
       : null;
+  const endedAt = new Date(endMs || Date.now());
 
   return {
     skiId: snapshot.skiId,
     skiName: snapshot.skiName,
-    timestamp: new Date().toLocaleString('en-US', {
+    timestamp: endedAt.toLocaleString('en-US', {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
       hour: 'numeric',
       minute: '2-digit',
     }),
-    recordedAt: new Date().toISOString(),
+    recordedAt: endedAt.toISOString(),
     peakMph: Number(snapshot.peakMph.toFixed(1)),
     zeroTo60Sec: snapshot.zeroTo60Sec,
     zeroTo75Sec: snapshot.zeroTo75Sec,
@@ -400,13 +447,15 @@ export async function stopAndFinalizeGpsRecording(
     avgAccuracyM,
     verifiedGps: snapshot.mode === 'gps',
     backgroundRecorded: snapshot.backgroundActive,
-    samples: snapshot.samples.slice(-40),
+    samples: runSpeedCurve(snapshot.track, snapshot.samples),
     track: downsampleTrack(snapshot.track, MAX_TRACK_POINTS),
     note:
       snapshot.mode === 'demo'
         ? 'Demo run (simulated speeds)'
-        : snapshot.backgroundActive
-        ? 'Recorded by phone GPS · screen lock allowed'
-        : 'Recorded by phone GPS',
+        : interrupted
+          ? 'Recorded by phone GPS · cut off when the app closed'
+          : snapshot.backgroundActive
+            ? 'Recorded by phone GPS · screen lock allowed'
+            : 'Recorded by phone GPS',
   };
 }

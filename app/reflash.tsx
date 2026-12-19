@@ -240,8 +240,8 @@ export default function ReflashCenterScreen() {
                   <View style={{ flex: 1 }}>
                     <Text style={styles.tierTitle}>{prod?.title || tier.tierName}</Text>
                     <Text style={styles.tierPrice}>
-                      {formatMoney(showDealer ? dealer.dealerPrice : msrp)}
-                      {showDealer ? `  (${dealer.badge} preview)` : ''}
+                      {formatMoney(msrp)}
+                      {showDealer ? `  · est. dealer net ${formatMoney(dealer.dealerPrice)}` : ''}
                     </Text>
                   </View>
                   <Pressable

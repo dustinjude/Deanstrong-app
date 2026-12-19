@@ -30,6 +30,8 @@ import {
   startLiveGpsRecording,
   startSimulatedWaterPull,
   stopAndFinalizeGpsRecording,
+  takeInterruptedRun,
+  CompletedGpsRun,
   subscribeGpsSession,
   togglePauseGpsRecording,
 } from '../../src/lib/gpsRecorder';
@@ -212,10 +214,29 @@ export default function GpsTabScreen() {
   const [studioRun, setStudioRun] = useState<SpeedCardRunInput | null>(null);
   const [upgradeMap, setUpgradeMap] = useState<Record<string, ProductSummary>>({});
 
+  // A run cut off when the app closed; the rider chooses to save or discard it.
+  const [interrupted, setInterrupted] = useState<CompletedGpsRun | null>(null);
+
   useEffect(() => {
-    hydrateGpsSession().then(setSession);
+    hydrateGpsSession().then((s) => {
+      setSession(s);
+      setInterrupted(takeInterruptedRun());
+    });
     return subscribeGpsSession(setSession);
   }, []);
+
+  const resolveInterrupted = (save: boolean) => {
+    if (!interrupted) return;
+    if (save) {
+      saveGpsRun(interrupted);
+      const msg = `Saved the interrupted ${interrupted.peakMph.toFixed(1)} MPH run.`;
+      setStatusMessage(msg);
+      showToast(msg);
+    } else {
+      setStatusMessage('Interrupted run discarded.');
+    }
+    setInterrupted(null);
+  };
 
   useEffect(() => {
     if (!session.active || session.paused || !session.startedAtMs) return;
@@ -533,6 +554,39 @@ export default function GpsTabScreen() {
                 thumbColor={COLORS.white}
               />
             </View>
+
+            {interrupted ? (
+              <View style={styles.statusBanner}>
+                <Ionicons name="alert-circle" size={15} color="#FCD34D" />
+                <View style={{ flex: 1, gap: 8 }}>
+                  <Text style={styles.statusBannerText}>
+                    Your last run stopped recording when the app closed. It reached{' '}
+                    {interrupted.peakMph.toFixed(1)} MPH over{' '}
+                    {interrupted.distanceMiles.toFixed(2)} mi before it was cut off.
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <Pressable
+                      onPress={() => resolveInterrupted(true)}
+                      style={({ pressed }) => [styles.interruptBtn, pressed && { opacity: 0.85 }]}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.interruptBtnText}>Save Run</Text>
+                    </Pressable>
+                    <Pressable
+                      onPress={() => resolveInterrupted(false)}
+                      style={({ pressed }) => [
+                        styles.interruptBtn,
+                        styles.interruptBtnGhost,
+                        pressed && { opacity: 0.85 },
+                      ]}
+                      accessibilityRole="button"
+                    >
+                      <Text style={styles.interruptBtnText}>Discard</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              </View>
+            ) : null}
 
             {statusMessage ? (
               <View style={styles.statusBanner}>
@@ -951,6 +1005,25 @@ const styles = StyleSheet.create({
     borderColor: COCKPIT.blue,
     borderRadius: RADIUS.sm,
     padding: 10,
+  },
+  interruptBtn: {
+    minHeight: 36,
+    paddingHorizontal: 14,
+    borderRadius: RADIUS.sm,
+    backgroundColor: COCKPIT.blue,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  interruptBtnGhost: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderColor: COCKPIT.border,
+  },
+  interruptBtnText: {
+    color: COLORS.white,
+    fontFamily: FONTS.bold,
+    fontSize: 12.5,
+    fontWeight: '700',
   },
   statusBannerText: {
     flex: 1,

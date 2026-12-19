@@ -493,13 +493,13 @@ export default function HomeScreen() {
                   </View>
                   <View style={{ alignItems: 'flex-end' }}>
                     <Text style={styles.reflashPrice}>
-                      {formatMoney(
-                        dealerEnabled && dealer.hasDealerDiscount
-                          ? dealer.dealerPrice
-                          : tier.fallbackPrice
-                      )}
+                      {formatMoney(tier.fallbackPrice)}
                     </Text>
-                    <Text style={styles.reflashLink}>Inspect →</Text>
+                    <Text style={styles.reflashLink}>
+                      {dealerEnabled && dealer.hasDealerDiscount
+                        ? `Est. net ${formatMoney(dealer.dealerPrice)} →`
+                        : 'Inspect →'}
+                    </Text>
                   </View>
                 </Pressable>
               );

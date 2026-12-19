@@ -122,7 +122,7 @@ export default function CartStackScreen() {
             <View style={styles.linesList}>
               {lines.map((line) => {
                 const net = computeDealerNet(line.unitPrice, line.tags);
-                const fulfillAttr = line.attributes.find((a) => a.key === 'Fulfillment');
+                const fulfillAttr = line.attributes.find((a) => a.key === 'ECU Service');
                 return (
                   <View key={line.id} style={styles.lineCard}>
                     <View style={styles.thumbBox}>
@@ -158,7 +158,7 @@ export default function CartStackScreen() {
                       </Text>
                       {fulfillAttr ? (
                         <Text style={styles.fulfillAttrBadge} numberOfLines={1}>
-                          Fulfillment: {fulfillAttr.value}
+                          ECU: {fulfillAttr.value}
                         </Text>
                       ) : null}
 

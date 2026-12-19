@@ -39,8 +39,7 @@ export function PartCard({
 
   const dealer = computeDealerNet(product.price, product.tags);
   const isDealerDiscounted = dealerEnabled && dealer.hasDealerDiscount;
-  const displayPrice = isDealerDiscounted ? dealer.dealerPrice : product.price;
-  const pts = isDealerDiscounted ? 0 : computeStrongPointsForAmount(displayPrice);
+  const pts = computeStrongPointsForAmount(product.price);
   const fitment = evaluateFitment(product, activePlatform, activeSki?.year);
   const tone = fitmentTone(fitment.status);
   const fulfillment = getFulfillmentTag(product);
@@ -195,29 +194,19 @@ export function PartCard({
 
         <View style={styles.listFooter}>
           <View style={styles.priceBlock}>
+            {/* Retail is the price checkout charges; dealer net is only an estimate. */}
+            <View style={styles.msrpRow}>
+              <Text style={styles.priceVal}>{formatMoney(product.price)}</Text>
+              {product.compareAtPrice ? (
+                <Text style={styles.msrpStrike}>{formatMoney(product.compareAtPrice)}</Text>
+              ) : null}
+            </View>
             {isDealerDiscounted ? (
-              <>
-                <View style={styles.dealerPriceRow}>
-                  <Text style={styles.dealerPrice}>{formatMoney(dealer.dealerPrice)}</Text>
-                  <Text style={styles.msrpStrike}>{formatMoney(dealer.msrpPrice)}</Text>
-                </View>
-                <View style={styles.dealerMetaLine}>
-                  <View style={styles.dealerPill}>
-                    <Text style={styles.dealerPillText}>{dealer.badge}</Text>
-                  </View>
-                  <Text style={styles.dealerNetSub}>Wholesale Net</Text>
-                </View>
-              </>
+              <Text style={styles.dealerNetSub}>
+                Est. dealer net {formatMoney(dealer.dealerPrice)} · {dealer.badge}
+              </Text>
             ) : (
-              <>
-                <View style={styles.msrpRow}>
-                  <Text style={styles.priceVal}>{formatMoney(product.price)}</Text>
-                  {product.compareAtPrice ? (
-                    <Text style={styles.msrpStrike}>{formatMoney(product.compareAtPrice)}</Text>
-                  ) : null}
-                </View>
-                <Text style={styles.ptsEarnText}>+{pts.toLocaleString('en-US')} Strong Pts</Text>
-              </>
+              <Text style={styles.ptsEarnText}>+{pts.toLocaleString('en-US')} Strong Pts</Text>
             )}
           </View>
 
@@ -335,27 +324,19 @@ export function PartCard({
 
       <View style={styles.compactBottom}>
         <View style={styles.compactPriceWrap}>
-          {isDealerDiscounted ? (
-            <View style={styles.compactPriceLine}>
-              <View style={styles.compactPriceRow}>
-                <Text style={styles.compactDealerPrice}>{formatMoney(dealer.dealerPrice)}</Text>
-                <Text style={styles.compactStrike}>{formatMoney(dealer.msrpPrice)}</Text>
-              </View>
-              <View style={styles.dealerPill}>
-                <Text style={styles.dealerPillText}>{dealer.badge}</Text>
-              </View>
+          <View style={styles.compactPriceLine}>
+            <View style={styles.compactPriceRow}>
+              <Text style={styles.compactPrice}>{formatMoney(product.price)}</Text>
+              {product.compareAtPrice ? (
+                <Text style={styles.compactStrike}>{formatMoney(product.compareAtPrice)}</Text>
+              ) : null}
             </View>
-          ) : (
-            <View style={styles.compactPriceLine}>
-              <View style={styles.compactPriceRow}>
-                <Text style={styles.compactPrice}>{formatMoney(product.price)}</Text>
-                {product.compareAtPrice ? (
-                  <Text style={styles.compactStrike}>{formatMoney(product.compareAtPrice)}</Text>
-                ) : null}
-              </View>
+            {isDealerDiscounted ? (
+              <Text style={styles.compactDealerNet}>Est. net {formatMoney(dealer.dealerPrice)}</Text>
+            ) : (
               <Text style={styles.compactPts}>+{pts.toLocaleString('en-US')} pts</Text>
-            </View>
-          )}
+            )}
+          </View>
         </View>
 
         <View style={styles.compactBtnsRow}>
@@ -614,44 +595,12 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     marginTop: 2,
   },
-  dealerPriceRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 6,
-  },
-  dealerPrice: {
-    color: COLORS.green,
-    fontFamily: FONTS.monoBold,
-    fontSize: 17.5,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  dealerMetaLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    marginTop: 2,
-  },
-  dealerPill: {
-    backgroundColor: COLORS.greenSoft,
-    borderRadius: RADIUS.xs,
-    borderWidth: 1,
-    borderColor: COLORS.green,
-    paddingHorizontal: 5,
-    paddingVertical: 1.5,
-    alignSelf: 'flex-start',
-  },
-  dealerPillText: {
-    color: COLORS.greenDark,
-    fontFamily: FONTS.monoBold,
-    fontSize: 9.5,
-    fontWeight: '800',
-  },
   dealerNetSub: {
-    color: COLORS.muted,
+    color: COLORS.greenDark,
     fontFamily: FONTS.semi,
     fontSize: 10.5,
     fontWeight: '600',
+    marginTop: 2,
   },
   actionCluster: {
     flexDirection: 'row',
@@ -809,12 +758,11 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     textDecorationLine: 'line-through',
   },
-  compactDealerPrice: {
-    color: COLORS.green,
+  compactDealerNet: {
+    color: COLORS.greenDark,
     fontFamily: FONTS.monoBold,
-    fontSize: 14,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
+    fontSize: 10,
+    fontWeight: '700',
   },
   compactPts: {
     color: COLORS.navy,
